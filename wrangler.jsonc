@@ -17,8 +17,7 @@
     {
       "binding": "DB",
       "database_name": "sugarlog",
-      // 배포 전: `npx wrangler d1 create sugarlog` 결과의 database_id로 교체
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "312fca51-0df2-4a62-a9a6-9981543e87ae",
       "migrations_dir": "migrations"
     }
   ]
