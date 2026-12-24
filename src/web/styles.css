@@ -34,6 +34,9 @@ button { cursor: pointer; }
 .center { min-height: 100dvh; display: grid; place-content: center; gap: 12px; padding: 24px; text-align: center; }
 
 h1.date { font-size: 1.35rem; font-weight: 650; margin: 0 0 18px; letter-spacing: -.01em; }
+.today-date { margin: 0; color: var(--muted); font-size: .9rem; }
+h1.greet { font-size: 1.35rem; font-weight: 650; margin: 2px 0 16px; letter-spacing: -.01em; line-height: 1.4; }
+.reply { font-weight: 600; }
 .brand { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .85rem; font-weight: 600; letter-spacing: .02em; margin-bottom: 14px; }
 h2 { font-size: .85rem; font-weight: 600; color: var(--muted); margin: 0 0 8px; letter-spacing: .02em; }
 section { margin-top: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 18px 18px 16px; box-shadow: var(--shadow); }

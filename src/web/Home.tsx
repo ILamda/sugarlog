@@ -4,6 +4,7 @@ import { api } from './api';
 import type { Me } from './App';
 import { EditSheet } from './EditSheet';
 import { dayLabel, hm, whenLabel } from './format';
+import { greeting, reply } from './voice';
 
 export function Home({ me, goSettings }: { me: Me; goSettings: () => void }) {
   const [text, setText] = useState('');
@@ -93,11 +94,12 @@ export function Home({ me, goSettings }: { me: Me; goSettings: () => void }) {
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden><rect x="3" y="3" width="18" height="18" rx="6" fill="var(--accent)" /><path d="M7.5 14c1.8 0 2-5 4.5-5s2.7 5 4.5 5" fill="none" stroke="var(--accent-fg)" strokeWidth="1.8" strokeLinecap="round" /></svg>
         <span>SugarLog</span>
       </header>
-      <h1 className="date">{today ? dayLabel(today.date, true).replace('오늘 · ', '') : '\u00a0'}</h1>
+      <p className="today-date">{today ? dayLabel(today.date, true).replace('오늘 · ', '') : '\u00a0'}</p>
+      <h1 className="greet"><label htmlFor="entry">{greeting(today, me.settings.slots, new Date())}</label></h1>
 
       <form className="entry" onSubmit={submit}>
         <textarea
-          ref={inputRef} rows={1} value={text} placeholder="대충 적어도 돼요 · 몸무게 88, 간식 쿠키 2개" aria-label="기록 입력" enterKeyHint="send"
+          ref={inputRef} rows={1} value={text} id="entry" placeholder="편하게 말해 주세요" enterKeyHint="send"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
         />
@@ -107,7 +109,8 @@ export function Home({ me, goSettings }: { me: Me; goSettings: () => void }) {
 
       {result && (
         <section className="result" aria-live="polite">
-          {result.items.length === 0 && <p className="muted">기록할 내용을 찾지 못했어요.</p>}
+          {result.items.length === 0 && <p className="muted">무슨 말인지 잘 못 알아들었어요. 조금만 다르게 말해 줄래요?</p>}
+          {reply(result) && <p className="reply">{reply(result)}</p>}
           {result.items.map((it, i) => {
             if (it.kind === 'answer') return <p key={i} className="answer">{it.message}</p>;
             if (it.kind === 'confirm') return (

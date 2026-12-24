@@ -241,3 +241,19 @@ describe('먹은 것', () => {
     expect(day(a.occurredAt)).toBe('2026-12-23');
   });
 });
+
+import { greeting, reply } from '../src/web/voice';
+describe('말 건네기', () => {
+  const slots = { 아침: '08:00', 점심: '12:30', 저녁: '19:00', 자기전: '22:30' };
+  const med = (slot: string, state: string) => ({ rxId: 'r', rxName: '약', unit: '봉지', slot, plan: 1, state, bags: null, at: null, eventId: null });
+  const t = (meds: any[]): any => ({ date: '2026-12-24', meds, injections: [], extras: [], upcoming: [], yesterdayMissing: 0, hasRx: true });
+  const at = (h: number) => new Date(2026, 11, 24, h, 0);
+  it('시간대 인사', () => expect(greeting(null, slots, at(7))).toBe('좋은 아침이에요. 잘 잤어요?'));
+  it('지난 약을 먼저 묻는다', () => expect(greeting(t([med('아침', 'none'), med('저녁', 'none')]), slots, at(10))).toBe('아침 약은 챙겼어요?'));
+  it('다 챙긴 저녁', () => expect(greeting(t([med('아침', 'taken'), med('저녁', 'taken')]), slots, at(20))).toBe('오늘 챙길 건 다 했어요. 하루 어땠어요?'));
+  it('기분이 나쁠 때의 대답', () => {
+    const r: any = { entryId: 'e', items: [{ kind: 'saved', warnings: [], event: { type: 'mood', value_num: -3, is_late: 0 } }] };
+    expect(reply(r)).toContain('힘들었겠어요');
+  });
+  it('질문에 답한 경우는 덧붙이지 않는다', () => expect(reply({ entryId: 'e', items: [{ kind: 'answer', message: 'x' }] } as any)).toBeNull());
+});
