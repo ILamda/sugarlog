@@ -1,4 +1,13 @@
-import type { ItemType, RxLite } from './types';
+import type { ItemType, LexEntry, RxLite } from './types';
+import { CRISIS, findFeelings } from './lexicon';
+
+export interface Cx { prescriptions: RxLite[]; lexicon?: LexEntry[] }
+
+/** 숫자를 #으로 바꾼 문장 틀. 배운 표현을 찾는 열쇠 */
+export function patternOf(s: string): string {
+  return s.replace(/\d+(?:\.\d+)?/g, '#').replace(/\s+/g, ' ').trim();
+}
+const TYPES: ItemType[] = ['weight', 'glucose', 'blood_pressure', 'med', 'injection', 'mood', 'symptom', 'note'];
 
 export const MED_NOUN = /(?<![예계절요제규공])약(?![간속국혼관])|봉지|(?:\d|한|두|세|네)\s*봉(?!투)|\d\s*포(?!기)/;
 const MED_VERB = /먹|복용|챙겼|챙김|챙겨|삼켰|털어|깜빡|빼먹|거르|걸렀|거름|건너|스킵|패스|안\s*함|못\s*함/;
@@ -19,7 +28,10 @@ function hasAlias(s: string, rxs: RxLite[], kind: 'pill' | 'injection'): boolean
 }
 
 /** 질문 여부를 무시한 기본 분류 */
-export function baseType(s: string, rxs: RxLite[]): ItemType {
+export function baseType(s: string, cx: Cx): ItemType {
+  const rxs = cx.prescriptions;
+  const learned = cx.lexicon?.find((l) => l.kind === 'pattern' && l.phrase === patternOf(s));
+  if (learned && TYPES.includes(learned.item as ItemType)) return learned.item as ItemType;
   const hasDigit = /\d/.test(s);
   const bp = s.match(BP_RE);
   if (bp && (/혈압/.test(s) || (+bp[1] >= 70 && +bp[1] <= 260 && +bp[2] >= 30 && +bp[2] <= 160))) return 'blood_pressure';
@@ -28,6 +40,9 @@ export function baseType(s: string, rxs: RxLite[]): ItemType {
   if (INJ_WORD.test(s) || hasAlias(s, rxs, 'injection')) return INTENT.test(s) ? 'note' : 'injection';
   const medNoun = MED_NOUN.test(s) || hasAlias(s, rxs, 'pill');
   if (medNoun && (MED_VERB.test(s) || SLOT_WORD.test(s))) return INTENT.test(s) ? 'note' : 'med';
+  if (CRISIS.test(s)) return 'mood';
+  const f = findFeelings(s, cx.lexicon);
+  if (f.length) return f.some((x) => x.kind === 'symptom') ? 'symptom' : 'mood';
   return 'note';
 }
 
@@ -35,7 +50,7 @@ export function isQuery(s: string): boolean {
   return QUERY.test(s.trim());
 }
 
-export function classify(s: string, rxs: RxLite[]): ItemType {
+export function classify(s: string, cx: Cx): ItemType {
   if (isQuery(s)) return 'query';
-  return baseType(s, rxs);
+  return baseType(s, cx);
 }

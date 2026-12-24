@@ -90,3 +90,8 @@ section > .btn, section > .chips { margin-top: 12px; }
 .auth h1 { margin: 0; font-size: 1.4rem; }
 .auth p { margin: 0; }
 .auth label { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); }
+
+input[type=range] { width: 100%; accent-color: var(--accent); min-height: 36px; }
+.quiet { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.lex { padding: 10px 0; }
+.toggle.small { padding: 6px 0; }

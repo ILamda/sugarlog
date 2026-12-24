@@ -4,5 +4,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"], "jsx": "react-jsx",
     "strict": true, "skipLibCheck": true, "noEmit": true, "types": []
   },
-  "include": ["src/web", "src/shared", "src/parser", "test"]
+  "include": ["src/web", "src/shared", "src/parser", "test/parser.test.ts"]
 }

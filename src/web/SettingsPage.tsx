@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { SLOT_ORDER, type Rx } from '../shared/types';
+import { SLOT_ORDER, TYPE_LABEL, type LexRow, type Rx } from '../shared/types';
 import { api } from './api';
 import type { Me } from './App';
 import { ymd } from './format';
@@ -75,6 +75,101 @@ function RxForm({ draft, onDone, onCancel }: { draft: Draft; onDone: () => void;
   );
 }
 
+async function currentSub(): Promise<PushSubscription | null> {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+  const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+  return (await reg?.pushManager.getSubscription()) ?? null;
+}
+
+function Notifications({ me, patch }: { me: Me; patch: (body: unknown, msg: string) => void }) {
+  const [st, setSt] = useState<{ configured: boolean; publicKey: string | null; devices: number } | null>(null);
+  const [on, setOn] = useState(false);
+  const [msg, setMsg] = useState('');
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+  const refresh = useCallback(async () => {
+    setSt(await api('/push/status'));
+    setOn(!!(await currentSub()));
+  }, []);
+  useEffect(() => { refresh().catch((e) => setMsg(e.message)); }, [refresh]);
+
+  const enable = async () => {
+    setMsg('');
+    try {
+      if (!st?.publicKey) throw new Error('서버에 알림 키가 아직 설정되지 않았어요.');
+      if ((await Notification.requestPermission()) !== 'granted') throw new Error('브라우저에서 알림이 꺼져 있어요. 브라우저 설정에서 허용해 주세요.');
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: st.publicKey });
+      await api('/push/subscribe', { body: { endpoint: sub.endpoint } });
+      await refresh();
+    } catch (e) { setMsg((e as Error).message); }
+  };
+  const disable = async () => {
+    const sub = await currentSub();
+    if (sub) { await api('/push/unsubscribe', { body: { endpoint: sub.endpoint } }).catch(() => {}); await sub.unsubscribe(); }
+    await refresh();
+  };
+  const test = async () => {
+    try { await api('/push/test', { method: 'POST' }); setMsg('시험 알림을 보냈어요. 잠시 뒤 도착해요.'); }
+    catch (e) { setMsg((e as Error).message); }
+  };
+
+  return (
+    <section>
+      <h2>알림</h2>
+      <p className="muted small">평소엔 오지 않아요. 기준 시각이 지났는데 기록이 없을 때만 한 번 와요.</p>
+      {!supported && <p className="muted small">이 브라우저는 알림을 받을 수 없어요. 아이폰·아이패드는 먼저 ‘홈 화면에 추가’한 뒤 그 앱에서 켜 주세요.</p>}
+      {supported && st && !st.configured && <p className="muted small">서버에 알림 키가 아직 설정되지 않았어요. (설치 안내의 ‘알림 켜기’ 참고)</p>}
+      {supported && st?.configured && (
+        <div className="chips">
+          {on ? <button className="chip on" onClick={disable}>이 기기 알림 끄기</button> : <button className="chip" onClick={enable}>이 기기에서 알림 받기</button>}
+          {on && <button className="chip" onClick={test}>시험 알림 보내기</button>}
+        </div>
+      )}
+      {st && st.devices > 0 && <p className="muted small">알림 받는 기기 {st.devices}대</p>}
+      <div>
+        <label className="field"><span>기준 시각에서 얼마 뒤에 알릴지</span>
+          <select value={me.settings.notify.graceMin} onChange={(e) => patch({ notify: { graceMin: Number(e.target.value) } }, '저장했어요.')}>
+            <option value={30}>30분 뒤</option><option value={60}>1시간 뒤</option><option value={120}>2시간 뒤</option><option value={180}>3시간 뒤</option>
+          </select>
+        </label>
+        <label className="field"><span>보내지 않는 시간 (시작 ~ 끝)</span>
+          <span className="quiet">
+            <input type="time" aria-label="조용한 시간 시작" defaultValue={me.settings.notify.quietStart} onBlur={(e) => e.target.value && patch({ notify: { quietStart: e.target.value } }, '저장했어요.')} />
+            <input type="time" aria-label="조용한 시간 끝" defaultValue={me.settings.notify.quietEnd} onBlur={(e) => e.target.value && patch({ notify: { quietEnd: e.target.value } }, '저장했어요.')} />
+          </span>
+        </label>
+      </div>
+      {msg && <p className="muted small" role="status">{msg}</p>}
+    </section>
+  );
+}
+
+function Lexicon() {
+  const [items, setItems] = useState<LexRow[] | null>(null);
+  const load = useCallback(() => api<{ items: LexRow[] }>('/lexicon').then((r) => setItems(r.items)).catch(() => setItems([])), []);
+  useEffect(() => { load(); }, [load]);
+  const remove = async (id: string) => { await api(`/lexicon/${id}`, { method: 'DELETE' }).catch(() => {}); load(); };
+  const meaning = (l: LexRow) => l.kind === 'pattern' ? TYPE_LABEL[l.item] ?? l.item
+    : l.kind === 'mood' ? `기분 ${(l.base_value ?? 0) > 0 ? '좋음' : '나쁨'}` : l.item;
+  return (
+    <section>
+      <h2>기억한 표현</h2>
+      <p className="muted small">종류를 고쳐 주거나 AI가 분류한 표현이에요. 잘못 기억한 것은 지우면 돼요. #은 숫자 자리예요.</p>
+      {items?.length === 0 && <p className="muted small">아직 없어요.</p>}
+      <ul className="rxlist">
+        {items?.map((l) => (
+          <li key={l.id}>
+            <span className="grow lex">“{l.phrase}” → {meaning(l)}{l.source === 'ai' && <span className="muted small"> · AI</span>}</span>
+            <button className="link small" onClick={() => remove(l.id)}>지우기</button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function SettingsPage({ me, reload, onLogout }: { me: Me; reload: () => void; onLogout: () => void }) {
   const [rxs, setRxs] = useState<Rx[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -140,6 +235,9 @@ export function SettingsPage({ me, reload, onLogout }: { me: Me; reload: () => v
         ))}
       </section>
       {saved && <p className="muted small" role="status">{saved}</p>}
+
+      <Notifications me={me} patch={patch} />
+      <Lexicon />
 
       <section>
         <h2>내 데이터</h2>

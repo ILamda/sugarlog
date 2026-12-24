@@ -1,19 +1,25 @@
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { parseClause } from '../parser';
+import { parseClause, patternOf, phraseOf, SYMPTOM_ITEMS } from '../parser';
 import { localDateStr } from '../parser/time';
 import { DEFAULT_SETTINGS, SLOT_ORDER, type Rx } from '../shared/types';
 import { hashPassword, randomToken, safeEqual, sha256 } from './auth';
-import { EVENT_SELECT, getEvent, insertEvent, listRx, nowIso, parseSettings, uuid, type NewEvent, type User } from './db';
+import { EVENT_SELECT, getEvent, insertEvent, learn, listLexicon, listRx, nowIso, parseSettings, toLexEntries, uuid, type NewEvent, type User } from './db';
+import { runNotifications } from './notify';
+import { pushConfigured, pushToUser } from './push';
 import { ctxFor, ingest, toNewEvent } from './ingest';
 import { buildToday } from './today';
 
-type Env = { DB: D1Database; ASSETS: Fetcher; INVITE_CODE?: string };
+type Env = {
+  DB: D1Database; ASSETS: Fetcher; INVITE_CODE?: string;
+  AI?: { run: (model: string, input: unknown) => Promise<any> }; AI_MODEL?: string;
+  VAPID_PUBLIC_KEY?: string; VAPID_PRIVATE_JWK?: string; VAPID_SUBJECT?: string;
+};
 type Ctx = { Bindings: Env; Variables: { user: User } };
 
 const COOKIE = 'sl_session';
 const SESSION_DAYS = 60;
-const TYPES = ['weight', 'glucose', 'blood_pressure', 'med', 'injection', 'note'];
+const TYPES = ['weight', 'glucose', 'blood_pressure', 'med', 'injection', 'mood', 'symptom', 'note'];
 
 const app = new Hono<Ctx>().basePath('/api');
 
@@ -115,7 +121,7 @@ app.post('/input', async (c) => {
   const text = String(b.text ?? '').trim();
   if (!text) return c.json({ error: '내용을 적어 주세요.' }, 400);
   if (text.length > 1000) return c.json({ error: '한 번에 1000자까지만 적을 수 있어요.' }, 400);
-  return c.json(await ingest(c.env.DB, c.get('user'), text));
+  return c.json(await ingest(c.env.DB, c.get('user'), text, c.env));
 });
 
 function cleanPending(p: any, user: User): NewEvent | null {
@@ -199,6 +205,7 @@ app.patch('/events/:id', async (c) => {
   }
   for (const k of ['value_num', 'value_num2'] as const)
     if (b[k] !== undefined) set(k, typeof b[k] === 'number' && isFinite(b[k]) ? b[k] : null);
+  if (b.name !== undefined && cur.type === 'symptom') set('name', String(b.name).slice(0, 30) || '기타');
   for (const k of ['context', 'slot'] as const)
     if (b[k] !== undefined) set(k, b[k] == null ? null : String(b[k]).slice(0, 300));
   if (b.status !== undefined && ['taken', 'skipped'].includes(b.status)) {
@@ -221,7 +228,8 @@ app.post('/events/:id/reclassify', async (c) => {
   if (!TYPES.includes(type)) return c.json({ error: '종류를 확인해 주세요.' }, 400);
   const rxs = await listRx(c.env.DB, user.id, true);
   const recordedAt = new Date(cur.created_at);
-  const [it] = parseClause(cur.clause ?? cur.context ?? '', ctxFor(user, rxs, recordedAt), type);
+  const clause = cur.clause ?? cur.context ?? '';
+  const [it] = parseClause(clause, ctxFor(user, rxs, recordedAt, toLexEntries(await listLexicon(c.env.DB, user.id))), type);
   if (it.type !== type) return c.json({ error: '이 문장에서 값을 찾지 못했어요. 수정에서 직접 넣어 주세요.' }, 422);
   const e = toNewEvent(it, user, cur.entry_id, recordedAt);
   if (type === 'med') {
@@ -236,6 +244,8 @@ app.post('/events/:id/reclassify', async (c) => {
      context=?, name=?, ref_id=?, slot=?, status=?, classified_by='user', updated_at=? WHERE id=? AND user_id=?`,
   ).bind(e.type, e.occurred_at, e.local_date, e.time_precision, e.is_late, e.value_num ?? null, e.value_num2 ?? null, e.unit ?? null,
     e.context ?? null, e.name ?? null, e.ref_id ?? null, e.slot ?? null, e.status ?? null, nowIso(), cur.id, user.id).run();
+  // 같은 틀의 문장은 다음부터 이 종류로
+  if (clause && clause.length <= 40) await learn(c.env.DB, user.id, { phrase: patternOf(clause), kind: 'pattern', item: type, source: 'user' });
   return c.json({ event: await getEvent(c.env.DB, user.id, cur.id) });
 });
 
@@ -250,6 +260,72 @@ app.delete('/entries/:id', async (c) => {
   await c.env.DB.prepare(`UPDATE events SET deleted_at = ? WHERE entry_id = ? AND user_id = ? AND deleted_at IS NULL`)
     .bind(nowIso(), c.req.param('id'), c.get('user').id).run();
   return c.json({ ok: true });
+});
+
+// ── 개인 표현 사전 ──
+app.get('/lexicon', async (c) => c.json({ items: await listLexicon(c.env.DB, c.get('user').id), symptomItems: SYMPTOM_ITEMS }));
+
+// "이 표현은 이 증상" 가르치기: 기록도 고치고 다음부터 자동으로
+app.post('/lexicon/learn', async (c) => {
+  const user = c.get('user');
+  const b = await c.req.json().catch(() => ({}));
+  const cur = await getEvent(c.env.DB, user.id, String(b.eventId ?? ''));
+  const item = String(b.item ?? '').trim().slice(0, 30);
+  if (!cur || cur.type !== 'symptom' || !item) return c.json({ error: '가르칠 수 없는 항목이에요.' }, 400);
+  const rxs = await listRx(c.env.DB, user.id, true);
+  const phrase = phraseOf(cur.clause ?? cur.context ?? '', ctxFor(user, rxs, new Date(cur.created_at)));
+  if (phrase) await learn(c.env.DB, user.id, { phrase, kind: 'symptom', item, base: 3, source: 'user' });
+  // 증상 이름까지 배웠으면 "증상이다"만 적힌 틀은 필요 없다
+  await c.env.DB.prepare(`DELETE FROM lexicon WHERE user_id = ? AND kind = 'pattern' AND item = 'symptom' AND phrase = ?`)
+    .bind(user.id, patternOf(cur.clause ?? '')).run();
+  await c.env.DB.prepare(`UPDATE events SET name = ?, context = NULL, classified_by = 'user', updated_at = ? WHERE id = ? AND user_id = ?`)
+    .bind(item, nowIso(), cur.id, user.id).run();
+  return c.json({ event: await getEvent(c.env.DB, user.id, cur.id), phrase });
+});
+
+app.delete('/lexicon/:id', async (c) => {
+  await c.env.DB.prepare(`DELETE FROM lexicon WHERE id = ? AND user_id = ?`).bind(c.req.param('id'), c.get('user').id).run();
+  return c.json({ ok: true });
+});
+
+// ── 알림 ──
+app.get('/push/status', async (c) => {
+  const n = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?`).bind(c.get('user').id).first<{ n: number }>();
+  return c.json({ configured: pushConfigured(c.env), publicKey: c.env.VAPID_PUBLIC_KEY ?? null, devices: n?.n ?? 0 });
+});
+
+app.post('/push/subscribe', async (c) => {
+  const endpoint = String((await c.req.json().catch(() => ({}))).endpoint ?? '');
+  if (!/^https:\/\//.test(endpoint) || endpoint.length > 1000) return c.json({ error: '기기 정보를 확인할 수 없어요.' }, 400);
+  await c.env.DB.prepare(
+    `INSERT INTO push_subscriptions (id, user_id, endpoint, created_at) VALUES (?,?,?,?)
+     ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id`,
+  ).bind(uuid(), c.get('user').id, endpoint, nowIso()).run();
+  return c.json({ ok: true });
+});
+
+app.post('/push/unsubscribe', async (c) => {
+  const endpoint = String((await c.req.json().catch(() => ({}))).endpoint ?? '');
+  await c.env.DB.prepare(`DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?`).bind(endpoint, c.get('user').id).run();
+  return c.json({ ok: true });
+});
+
+app.post('/push/test', async (c) => {
+  const user = c.get('user');
+  if (!pushConfigured(c.env)) return c.json({ error: '서버에 알림 키가 아직 설정되지 않았어요.' }, 400);
+  await c.env.DB.prepare(`INSERT INTO notifications_sent (id, user_id, ref_key, body, payload, sent_at) VALUES (?,?,?,?,?,?)`)
+    .bind(uuid(), user.id, `test:${Date.now()}`, '알림이 잘 도착했어요.', '{}', nowIso()).run();
+  const ok = await pushToUser(c.env.DB, c.env, user.id);
+  return ok ? c.json({ ok: true }) : c.json({ error: '알림을 보내지 못했어요. 이 기기에서 알림을 다시 켜 주세요.' }, 502);
+});
+
+// 서비스워커가 푸시를 받은 뒤 보여 줄 문구를 가져간다 (아직 해당되는 것만)
+app.get('/push/pending', async (c) => {
+  const user = c.get('user');
+  const { results } = await c.env.DB.prepare(
+    `SELECT ref_key, body, payload FROM notifications_sent WHERE user_id = ? AND sent_at > ? ORDER BY sent_at DESC LIMIT 5`,
+  ).bind(user.id, new Date(Date.now() - 20 * 60000).toISOString()).all<{ ref_key: string; body: string; payload: string }>();
+  return c.json({ items: results.map((r) => ({ key: r.ref_key, body: r.body, ...JSON.parse(r.payload || '{}') })) });
 });
 
 // ── 처방 ──
@@ -320,6 +396,11 @@ app.patch('/settings', async (c) => {
     for (const k of SLOT_ORDER) if (/^([01]\d|2[0-3]):[0-5]\d$/.test(b.slots[k] ?? '')) s.slots[k] = b.slots[k];
   if (b.checklist && typeof b.checklist === 'object')
     for (const k of ['weight', 'glucose'] as const) if (typeof b.checklist[k] === 'boolean') s.checklist[k] = b.checklist[k];
+  if (b.notify && typeof b.notify === 'object') {
+    const g = +b.notify.graceMin;
+    if ([30, 60, 120, 180].includes(g)) s.notify.graceMin = g;
+    for (const k of ['quietStart', 'quietEnd'] as const) if (/^([01]\d|2[0-3]):[0-5]\d$/.test(b.notify[k] ?? '')) s.notify[k] = b.notify[k];
+  }
   let tz = user.timezone;
   if (typeof b.timezone === 'string') { try { new Intl.DateTimeFormat('en', { timeZone: b.timezone }); tz = b.timezone; } catch { /* 유지 */ } }
   await c.env.DB.prepare(`UPDATE users SET settings = ?, timezone = ? WHERE id = ?`).bind(JSON.stringify(s), tz, user.id).run();
@@ -341,7 +422,7 @@ app.get('/export', async (c) => {
   const { results: entries } = await db.prepare(`SELECT id, raw_text, recorded_at, source FROM entries WHERE user_id = ? ORDER BY recorded_at`).bind(user.id).all();
   const body = JSON.stringify({
     exported_at: nowIso(), user: { email: user.email, timezone: user.timezone, settings: user.settings },
-    prescriptions: await listRx(db, user.id), entries, events,
+    prescriptions: await listRx(db, user.id), lexicon: await listLexicon(db, user.id), entries, events,
   }, null, 2);
   return new Response(body, { headers: { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="sugarlog-${stamp}.json"` } });
 });
@@ -352,5 +433,9 @@ export default {
   fetch(req: Request, env: Env, ctx: ExecutionContext) {
     if (new URL(req.url).pathname.startsWith('/api/')) return app.fetch(req, env, ctx);
     return env.ASSETS.fetch(req);
+  },
+  // 15분마다: 기준 시각이 지났는데 기록이 없는 것만 알림
+  async scheduled(_: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runNotifications(env.DB, env));
   },
 };

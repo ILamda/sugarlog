@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { eventLabel, SLOT_ORDER, TYPE_LABEL, type EventRow } from '../shared/types';
+import { eventLabel, SLOT_ORDER, SYMPTOM_CHOICES, TYPE_LABEL, type EventRow } from '../shared/types';
 import { api } from './api';
 import { toInputValue } from './format';
 
 const GLU_CTX = ['', '공복', '식전', '식후', '식후 1시간', '식후 2시간', '자기 전'];
-const RECLASS = ['weight', 'glucose', 'med', 'injection', 'note'];
+const RECLASS = ['weight', 'glucose', 'med', 'injection', 'mood', 'symptom', 'note'];
 
 export function EditSheet({ event, onClose, onChanged }: { event: EventRow; onClose: () => void; onChanged: () => void }) {
   const [e, setE] = useState(event);
@@ -14,6 +14,8 @@ export function EditSheet({ event, onClose, onChanged }: { event: EventRow; onCl
   const [ctx, setCtx] = useState(event.context ?? '');
   const [slot, setSlot] = useState(event.slot ?? '아침');
   const [status, setStatus] = useState(event.status ?? 'taken');
+  const [item, setItem] = useState(event.name ?? '기타');
+  const [remember, setRemember] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -27,12 +29,16 @@ export function EditSheet({ event, onClose, onChanged }: { event: EventRow; onCl
     const body: Record<string, unknown> = {};
     if (when !== toInputValue(e.occurred_at)) body.occurred_at = new Date(when).toISOString();
     const num = (s: string) => (s.trim() === '' ? null : Number(s));
-    if (['weight', 'glucose', 'blood_pressure', 'injection'].includes(e.type) || (e.type === 'med' && status === 'taken')) body.value_num = num(v1);
+    if (['weight', 'glucose', 'blood_pressure', 'injection', 'mood', 'symptom'].includes(e.type) || (e.type === 'med' && status === 'taken')) body.value_num = num(v1);
     if (e.type === 'blood_pressure') body.value_num2 = num(v2);
     if (e.type === 'glucose' || e.type === 'injection') body.context = ctx || null;
     if (e.type === 'med') body.slot = slot;
     if (e.type === 'med' || e.type === 'injection') body.status = status;
     if (Object.values(body).some((v) => typeof v === 'number' && isNaN(v))) throw new Error('숫자를 확인해 주세요.');
+    if (e.type === 'symptom' && item !== (e.name ?? '기타')) {
+      if (remember && item !== '기타') await api('/lexicon/learn', { body: { eventId: e.id, item } });
+      else body.name = item;
+    }
     await api(`/events/${e.id}`, { method: 'PATCH', body });
     onChanged(); onClose();
   });
@@ -42,7 +48,7 @@ export function EditSheet({ event, onClose, onChanged }: { event: EventRow; onCl
     setE(r.event);
     setWhen(toInputValue(r.event.occurred_at));
     setV1(r.event.value_num?.toString() ?? ''); setV2(r.event.value_num2?.toString() ?? '');
-    setCtx(r.event.context ?? ''); setSlot(r.event.slot ?? '아침'); setStatus(r.event.status ?? 'taken');
+    setCtx(r.event.context ?? ''); setSlot(r.event.slot ?? '아침'); setStatus(r.event.status ?? 'taken'); setItem(r.event.name ?? '기타');
     onChanged();
   });
 
@@ -79,6 +85,26 @@ export function EditSheet({ event, onClose, onChanged }: { event: EventRow; onCl
               </div>
             </div>
             {status === 'taken' && <label className="field"><span>{e.unit ?? '봉지'} 수</span><input inputMode="decimal" value={v1} onChange={(ev) => setV1(ev.target.value)} /></label>}
+          </>
+        )}
+        {e.type === 'mood' && (
+          <label className="field"><span>기분 ({Number(v1) > 0 ? '+' : ''}{v1 || 0}) · −5 아주 나쁨 ~ +5 아주 좋음</span>
+            <input type="range" min={-5} max={5} step={1} value={v1 || '0'} onChange={(ev) => setV1(ev.target.value)} />
+          </label>
+        )}
+        {e.type === 'symptom' && (
+          <>
+            <label className="field"><span>어떤 증상</span>
+              <select value={item} onChange={(ev) => setItem(ev.target.value)}>
+                {[...new Set(['기타', ...SYMPTOM_CHOICES, item])].map((s) => <option key={s}>{s}</option>)}
+              </select>
+            </label>
+            {item !== (e.name ?? '기타') && item !== '기타' && (
+              <label className="toggle small"><input type="checkbox" checked={remember} onChange={(ev) => setRemember(ev.target.checked)} />다음부터 이 표현은 ‘{item}’(으)로 기록</label>
+            )}
+            <label className="field"><span>강도 ({v1 || 0}/5)</span>
+              <input type="range" min={0} max={5} step={1} value={v1 || '0'} onChange={(ev) => setV1(ev.target.value)} />
+            </label>
           </>
         )}
         {e.type === 'weight' && <label className="field"><span>체중 (kg)</span><input inputMode="decimal" value={v1} onChange={(ev) => setV1(ev.target.value)} /></label>}

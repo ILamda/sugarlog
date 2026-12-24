@@ -84,7 +84,7 @@ describe('약', () => {
     expect(a.slot).toBe('아침');
   });
   it('약간/예약은 약이 아님', () => {
-    expect(p('약간 울렁')[0].type).toBe('note');
+    expect(p('약간 울렁')[0].type).toBe('symptom');
     expect(p('저녁에 병원 예약')[0].type).toBe('note');
   });
   it('해야 할 일은 기록 아님', () => {
@@ -110,7 +110,7 @@ describe('주사', () => {
 describe('여러 건', () => {
   it('세 건으로 쪼개기', () => {
     const r = p('아침약 먹고 몸무게 87.9, 약간 울렁');
-    expect(r.map((x) => x.type)).toEqual(['med', 'weight', 'note']);
+    expect(r.map((x) => x.type)).toEqual(['med', 'weight', 'symptom']);
     expect(r[1].value).toBe(87.9);
   });
   it('연결어 없이', () => {
@@ -137,4 +137,39 @@ describe('시간', () => {
   });
   it('요일', () => expect(day(p('월요일 몸무게 89')[0].occurredAt)).toBe('2026-12-21'));
   it('오후 3시 반', () => expect(hm(p('어제 오후 3시 반 혈당 140')[0].occurredAt)).toBe('15:30'));
+});
+
+describe('기분·증상', () => {
+  it('좀 울렁거림', () => expect(p('좀 울렁거림')[0]).toMatchObject({ type: 'symptom', name: '메스꺼움', value: 2 }));
+  it('두 개로 분리', () => {
+    const r = p('기분 너무 안좋고 짜증남');
+    expect(r.map((x) => [x.type, x.name, x.value])).toEqual([['mood', '기분', -3], ['symptom', '짜증', 3]]);
+  });
+  it('한 절에 여러 증상', () => expect(p('두통 울렁').map((x) => x.name).sort()).toEqual(['두통', '메스꺼움']));
+  it('강도 수식어', () => {
+    expect(p('울렁거려 죽겠다')[0].value).toBe(5);
+    expect(p('엄청 피곤')[0]).toMatchObject({ name: '피로', value: 4 });
+    expect(p('기분 좋음')[0]).toMatchObject({ type: 'mood', value: 2 });
+    expect(p('약간 우울')[0].value).toBe(-2);
+  });
+  it('없어짐은 0', () => expect(p('두통 없어짐')[0]).toMatchObject({ name: '두통', value: 0 }));
+  it('약 + 증상', () => expect(p('아침약 먹고 울렁거림').map((x) => x.type)).toEqual(['med', 'symptom']));
+  it('세 건', () => expect(p('아침약 먹고 몸무게 87.9, 약간 울렁').map((x) => x.type)).toEqual(['med', 'weight', 'symptom']));
+  it('위기 표현', () => expect(p('죽고 싶다')[0]).toMatchObject({ crisis: true }));
+  it('관용구는 위기 아님', () => expect(p('짜증나 죽겠다')[0].crisis).toBe(false));
+  it('개인 사전', () => {
+    const ctx = { ...mk(), lexicon: [{ phrase: '속이 꿀렁', kind: 'symptom' as const, item: '메스꺼움', base: 3 }, { phrase: '오늘 아침 #', kind: 'pattern' as const, item: 'glucose' }] };
+    expect(parseInput('속이 꿀렁꿀렁', ctx)[0]).toMatchObject({ type: 'symptom', name: '메스꺼움' });
+    expect(parseInput('오늘 아침 110', ctx)[0]).toMatchObject({ type: 'glucose', value: 110, by: 'learned' });
+  });
+});
+
+describe('못 알아들은 뒷부분 보존', () => {
+  it('약 + 모르는 표현', () => {
+    const r = p('아침약 먹고 속이 꿀렁꿀렁함');
+    expect(r.map((x) => x.type)).toEqual(['med', 'note']);
+    expect(r[1].clause).toBe('속이 꿀렁꿀렁함');
+  });
+  it('짧은 꼬리는 안 자름', () => expect(p('마운자로 맞고 왔음')).toHaveLength(1));
+  it('식후 혈당은 그대로', () => expect(p('점심 먹고 2시간 혈당 178', '15:00')).toHaveLength(1));
 });

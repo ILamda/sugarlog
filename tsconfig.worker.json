@@ -4,5 +4,5 @@
     "lib": ["ES2022"], "strict": true, "skipLibCheck": true, "noEmit": true,
     "types": ["@cloudflare/workers-types"]
   },
-  "include": ["src/server", "src/shared", "src/parser"]
+  "include": ["src/server", "src/shared", "src/parser", "test/server.test.ts"]
 }

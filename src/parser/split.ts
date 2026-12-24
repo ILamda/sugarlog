@@ -1,5 +1,4 @@
-import type { RxLite } from './types';
-import { baseType, MED_NOUN, INJ_WORD } from './classify';
+import { baseType, MED_NOUN, INJ_WORD, type Cx } from './classify';
 
 export function normalize(text: string): string {
   return text
@@ -12,7 +11,7 @@ export function normalize(text: string): string {
 
 const CONNECTIVE = /(고|구|며|면서|는데|었고|았고)\s+/g;
 
-function splitConnective(s: string, rxs: RxLite[]): string[] {
+function splitConnective(s: string, rxs: Cx): string[] {
   for (const m of s.matchAll(CONNECTIVE)) {
     const cut = m.index! + m[0].length;
     const left = s.slice(0, cut).trim();
@@ -20,7 +19,8 @@ function splitConnective(s: string, rxs: RxLite[]): string[] {
     if (!left || !right) continue;
     if (baseType(left, rxs) === 'note') continue;
     const rightParts = splitConnective(right, rxs);
-    if (baseType(rightParts[0], rxs) === 'note') continue;
+    // 뒤쪽을 못 알아들어도 내용이 있으면 따로 남긴다 (메모로라도 보존)
+    if (baseType(rightParts[0], rxs) === 'note' && right.replace(/\s/g, '').length < 4) continue;
     return [left, ...rightParts];
   }
   return [s];
@@ -29,7 +29,7 @@ function splitConnective(s: string, rxs: RxLite[]): string[] {
 const SLOT_TOKEN = /^(아침|점심|저녁|밤|자기\s*전)$/;
 
 /** 한 절에 서로 다른 종류의 키워드가 둘 이상이면 키워드 앞에서 자른다 */
-function splitAnchors(s: string, rxs: RxLite[]): string[] {
+function splitAnchors(s: string, rxs: Cx): string[] {
   const idx: number[] = [];
   const find = (re: RegExp) => { const m = s.match(re); return m ? m.index! : -1; };
   const w = find(/몸무게|체중/);
@@ -58,7 +58,7 @@ function splitAnchors(s: string, rxs: RxLite[]): string[] {
   return parts.every((p) => baseType(p, rxs) !== 'note') ? parts : [s];
 }
 
-export function splitClauses(text: string, rxs: RxLite[]): string[] {
+export function splitClauses(text: string, rxs: Cx): string[] {
   const primary = normalize(text)
     .split(/\n|[,;，、]|\s\/\s|그리고|(?<!\d)\.(?!\d)|(?<=\d)\.(?=\s|$)/)
     .map((x) => x.trim())

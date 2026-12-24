@@ -1,7 +1,8 @@
-import { parseInput, type ParseCtx, type ParsedItem } from '../parser';
+import { parseClause, parseInput, patternOf, phraseOf, type ItemType, type LexEntry, type ParseCtx, type ParsedItem } from '../parser';
+import { AI_DAILY_LIMIT, AI_MIN_CONF, classifyWithAI, type AiEnv, type AiLabel } from './ai';
 import { addDays, atLocal, localDateStr, toLocal } from '../parser/time';
 import { eventLabel, SLOT_ORDER, type InputResult, type ResultItem, type Rx } from '../shared/types';
-import { insertEvent, listRx, nowIso, uuid, type NewEvent, type User } from './db';
+import { insertEvent, learn, listLexicon, listRx, nowIso, toLexEntries, uuid, type NewEvent, type User } from './db';
 
 const LATE_MS = 3 * 3600000;
 const WD = '일월화수목금토';
@@ -25,9 +26,9 @@ export function planSlots(rx: Rx, user: User): string[] {
   return [...base].sort((a, b) => (SLOT_ORDER.indexOf(a) + 99) % 99 - (SLOT_ORDER.indexOf(b) + 99) % 99);
 }
 
-export function ctxFor(user: User, rxs: Rx[], now: Date): ParseCtx {
+export function ctxFor(user: User, rxs: Rx[], now: Date, lexicon: LexEntry[] = []): ParseCtx {
   return {
-    now, tz: user.timezone, slots: user.settings.slots,
+    now, tz: user.timezone, slots: user.settings.slots, lexicon,
     prescriptions: rxs.map((r) => ({ id: r.id, name: r.name, aliases: r.aliases, kind: r.kind, doseMg: r.dose_mg })),
   };
 }
@@ -49,6 +50,7 @@ export function toNewEvent(it: ParsedItem, user: User, entryId: string | null, r
     slot: it.slot ?? null,
     status: it.status ?? null,
     clause: it.clause,
+    classified_by: it.by === 'ai' ? 'ai' : it.by === 'learned' ? 'user' : 'rule',
   };
 }
 
@@ -178,14 +180,62 @@ export async function handleItem(db: D1Database, user: User, rxs: Rx[], it: Pars
   return { kind: 'saved', event: await insertEvent(db, user.id, ev), warnings: it.warnings };
 }
 
-export async function ingest(db: D1Database, user: User, text: string, source = 'input'): Promise<InputResult> {
+const CRISIS_MESSAGE = '많이 힘드신 것 같아요. 혼자 견디기 어려우면 자살예방상담전화 109(24시간, 무료)로 이야기할 수 있어요.';
+
+const AI_TO_TYPE: Record<AiLabel, ItemType> = {
+  weight: 'weight', glucose: 'glucose', blood_pressure: 'blood_pressure', medication: 'med', injection: 'injection',
+  mood_negative: 'mood', mood_positive: 'mood', symptom: 'symptom', note: 'note',
+};
+
+/** 규칙으로 못 잡은 절만 AI에게 종류를 묻고, 값 해석은 다시 서버 규칙으로 한다 */
+async function refineWithAI(db: D1Database, env: AiEnv, user: User, ctx: ParseCtx, items: ParsedItem[]): Promise<ParsedItem[]> {
+  if (!env.AI) return items;
+  const isLearnedNote = (c: string) => ctx.lexicon?.some((l) => l.kind === 'pattern' && l.phrase === patternOf(c));
+  const idx = items.map((it, i) => (it.type === 'note' && !isLearnedNote(it.clause) ? i : -1)).filter((i) => i >= 0);
+  if (!idx.length) return items;
+  const day = localDateStr(ctx.now, user.timezone);
+  const used = await db.prepare(`SELECT n FROM ai_usage WHERE user_id = ? AND day = ?`).bind(user.id, day).first<{ n: number }>();
+  if ((used?.n ?? 0) >= AI_DAILY_LIMIT) return items;
+  await db.prepare(`INSERT INTO ai_usage (user_id, day, n) VALUES (?,?,1) ON CONFLICT (user_id, day) DO UPDATE SET n = n + 1`).bind(user.id, day).run();
+
+  const labels = await classifyWithAI(env, idx.map((i) => items[i].clause));
+  const out: ParsedItem[][] = items.map((it) => [it]);
+  for (let k = 0; k < idx.length; k++) {
+    const l = labels[k];
+    const it = items[idx[k]];
+    if (!l || l.conf < AI_MIN_CONF) continue;
+    const type = AI_TO_TYPE[l.type];
+    const short = it.clause.length <= 40;
+    if (type === 'note') {
+      if (short) await learn(db, user.id, { phrase: patternOf(it.clause), kind: 'pattern', item: 'note', source: 'ai' });
+      continue;
+    }
+    const polarity = l.type === 'mood_negative' ? -1 : l.type === 'mood_positive' ? 1 : undefined;
+    const parsed = parseClause(it.clause, ctx, type, polarity);
+    if (parsed.some((x) => x.type !== type)) continue; // 값을 못 찾으면 메모로 둔다
+    for (const x of parsed) x.by = 'ai';
+    out[idx[k]] = parsed;
+    // 다음부터는 AI 없이 처리되도록 기억
+    if (type === 'mood') {
+      const phrase = phraseOf(it.clause, ctx);
+      if (phrase && phrase.length <= 20) await learn(db, user.id, { phrase, kind: 'mood', item: '기분', base: (polarity ?? -1) * 2, source: 'ai' });
+    } else if (short) {
+      await learn(db, user.id, { phrase: patternOf(it.clause), kind: 'pattern', item: type, source: 'ai' });
+    }
+  }
+  return out.flat();
+}
+
+export async function ingest(db: D1Database, user: User, text: string, env: AiEnv = {}, source = 'input'): Promise<InputResult> {
   const now = new Date();
   const rxs = await listRx(db, user.id, true);
-  const items = parseInput(text, ctxFor(user, rxs, now));
+  const ctx = ctxFor(user, rxs, now, toLexEntries(await listLexicon(db, user.id)));
+  const items = await refineWithAI(db, env, user, ctx, parseInput(text, ctx));
   const entryId = uuid();
   await db.prepare(`INSERT INTO entries (id, user_id, raw_text, recorded_at, source) VALUES (?,?,?,?,?)`)
     .bind(entryId, user.id, text, now.toISOString(), source).run();
   const out: ResultItem[] = [];
   for (const it of items) out.push(await handleItem(db, user, rxs, it, entryId, now));
+  if (items.some((it) => it.crisis)) out.push({ kind: 'answer', message: CRISIS_MESSAGE });
   return { entryId, items: out };
 }

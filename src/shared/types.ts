@@ -38,18 +38,23 @@ export interface Rx {
 export interface Settings {
   slots: Record<string, string>;
   checklist: { weight: boolean; glucose: boolean };
+  notify: { graceMin: number; quietStart: string; quietEnd: string };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   slots: { 아침: '08:00', 점심: '12:30', 저녁: '19:00', '자기 전': '23:00' },
   checklist: { weight: true, glucose: false },
+  notify: { graceMin: 120, quietStart: '23:00', quietEnd: '07:00' },
 };
+export const SYMPTOM_CHOICES = ['메스꺼움', '구토', '짜증', '어지러움', '피로', '불안', '집중 저하', '두통', '복통', '변비', '설사', '식욕 저하', '폭식', '불면', '식은땀·떨림', '생리통'];
 export const SLOT_ORDER = ['아침', '점심', '저녁', '자기 전'];
 
 export type ResultItem =
   | { kind: 'saved'; event: EventRow; warnings: string[] }
   | { kind: 'confirm'; message: string; pending: Partial<EventRow>; label: string }
   | { kind: 'answer'; message: string };
+
+export interface LexRow { id: string; phrase: string; kind: 'pattern' | 'mood' | 'symptom'; item: string; base_value: number | null; source: string }
 
 export interface InputResult { entryId: string; items: ResultItem[] }
 
@@ -68,7 +73,7 @@ export interface TodayData {
 }
 
 export const TYPE_LABEL: Record<string, string> = {
-  weight: '체중', glucose: '혈당', blood_pressure: '혈압', med: '약', injection: '주사', note: '메모',
+  weight: '체중', glucose: '혈당', blood_pressure: '혈압', med: '약', injection: '주사', mood: '기분', symptom: '증상', note: '메모',
 };
 
 export function eventLabel(e: Partial<EventRow>): string {
@@ -87,6 +92,12 @@ export function eventLabel(e: Partial<EventRow>): string {
       if (e.status === 'skipped') return `${nm} 주사 건너뜀`;
       return `${nm}${nm.endsWith('주사') ? '' : ' 주사'}${e.value_num != null ? ` ${n(e.value_num)}mg` : ''}${e.context ? ` · ${e.context}` : ''}`;
     }
+    case 'mood': {
+      const v = Math.round(e.value_num ?? 0);
+      return `기분 ${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}`;
+    }
+    case 'symptom':
+      return `${e.name === '기타' || !e.name ? `증상(${e.context ?? e.clause ?? '기타'})` : e.name} ${n(e.value_num)}/5`;
     default: return `메모 · ${e.context ?? e.clause ?? ''}`;
   }
 }

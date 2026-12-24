@@ -5,9 +5,9 @@ import { listRx, type User } from './db';
 
 const WD = '일월화수목금토';
 
-interface MedEv { id: string; ref_id: string; slot: string; status: string; value_num: number | null; occurred_at: string }
+export interface MedEv { id: string; ref_id: string; slot: string; status: string; value_num: number | null; occurred_at: string }
 
-function medRows(rx: Rx, user: User, evs: MedEv[]): TodayData['meds'] {
+export function medRows(rx: Rx, user: User, evs: MedEv[]): TodayData['meds'] {
   const mine = evs.filter((e) => e.ref_id === rx.id);
   const slots = Object.keys(rx.daily_plan).some((k) => rx.daily_plan[k] > 0)
     ? planSlots(rx, user)

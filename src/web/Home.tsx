@@ -127,6 +127,9 @@ export function Home({ me, goSettings }: { me: Me; goSettings: () => void }) {
                 {e.type === 'note' && /\d/.test(e.clause ?? '') && (
                   <p className="muted small indent">숫자가 있는데 종류를 모르겠어요. ‘수정’에서 종류를 골라 주세요.</p>
                 )}
+                {e.type === 'symptom' && e.name === '기타' && (
+                  <p className="muted small indent">처음 보는 표현이에요. ‘수정’에서 어떤 증상인지 고르면 다음부터 알아서 기록해요.</p>
+                )}
               </div>
             );
           })}

@@ -1,11 +1,13 @@
 import type { ItemType, ParseCtx, ParsedItem, RxLite } from './types';
 import { parseTime, type TimeResult } from './time';
-import { baseType, isQuery, BP_RE, INJ_WORD } from './classify';
+import { baseType, isQuery, patternOf, BP_RE, INJ_WORD } from './classify';
+import { clamp, CRISIS, findFeelings, isGone, modifier, MODIFIER_WORDS } from './lexicon';
 import { normalize, splitClauses } from './split';
 
 export * from './types';
 export { normalize, splitClauses } from './split';
-export { classify } from './classify';
+export { classify, patternOf } from './classify';
+export { SYMPTOM_ITEMS } from './lexicon';
 
 const NUM = /(\d+(?:\.\d+)?)/;
 const KNUM: Record<string, number> = { 한: 1, 두: 2, 세: 3, 네: 4, 반: 0.5 };
@@ -128,19 +130,62 @@ function parseMed(clause: string, t: TimeResult, ctx: ParseCtx): ParsedItem[] {
   });
 }
 
+/** 사전에 넣을 짧은 표현: 수식어·시간 표현을 뺀 나머지 */
+export function phraseOf(clause: string, ctx: ParseCtx): string {
+  return parseTime(clause, ctx).rest
+    .replace(/아침|점심|저녁|밤|새벽/g, ' ')
+    .replace(MODIFIER_WORDS, ' ').replace(/[.!~…ㅠㅜ]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function parseFeelings(clause: string, t: TimeResult, ctx: ParseCtx, forced?: 'mood' | 'symptom', polarity?: 1 | -1): ParsedItem[] {
+  const m = modifier(clause);
+  const crisis = CRISIS.test(clause);
+  let found = findFeelings(clause, ctx.lexicon);
+  if (forced) found = found.filter((f) => f.kind === forced);
+  if (!found.length) {
+    if (forced === 'mood' || crisis) found = [{ kind: 'mood', item: '기분', base: polarity ? polarity * 2 : 0 }];
+    else found = [{ kind: 'symptom', item: '기타', base: 3 }];
+  }
+  return found.map((f) => {
+    const it = base(f.kind, clause, t);
+    it.crisis = crisis;
+    if (f.kind === 'mood') {
+      const sign = Math.sign(f.base);
+      let v = f.base + sign * m;
+      if (sign && Math.sign(v) !== sign) v = sign; // 수식어 때문에 부호가 뒤집히지 않게
+      it.value = crisis ? -5 : clamp(v, -5, 5);
+      it.name = '기분';
+    } else {
+      it.name = f.item;
+      it.value = isGone(clause) ? 0 : clamp(f.base + m, 1, 5);
+      if (f.item === '기타') it.context = phraseOf(clause, ctx) || clause;
+    }
+    return it;
+  });
+}
+
 function esc(s: string) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s*'); }
 
 /** 절 하나를 특정 종류로 해석 (type 생략 시 규칙으로 분류) */
-export function parseClause(clause: string, ctx: ParseCtx, forced?: ItemType): ParsedItem[] {
+export function parseClause(clause: string, ctx: ParseCtx, forced?: ItemType, polarity?: 1 | -1): ParsedItem[] {
   const t = parseTime(clause, ctx);
-  if (!forced && isQuery(clause)) {
+  if (!forced && isQuery(clause) && !CRISIS.test(clause)) {
     const it = base('query', clause, t);
-    it.queryOf = baseType(clause, ctx.prescriptions);
+    it.queryOf = baseType(clause, ctx);
     it.slot = t.slots[0];
     return [it];
   }
-  const type = forced ?? baseType(clause, ctx.prescriptions);
+  const type = forced ?? baseType(clause, ctx);
+  const items = parseTyped(type, clause, t, ctx, !!forced, polarity);
+  const learned = !forced && ctx.lexicon?.some((l) => l.kind === 'pattern' && l.phrase === patternOf(clause));
+  for (const it of items) it.by = learned ? 'learned' : 'rule';
+  return items;
+}
+
+function parseTyped(type: ItemType, clause: string, t: TimeResult, ctx: ParseCtx, forced: boolean, polarity?: 1 | -1): ParsedItem[] {
   switch (type) {
+    case 'mood': return parseFeelings(clause, t, ctx, forced ? 'mood' : undefined, polarity);
+    case 'symptom': return parseFeelings(clause, t, ctx, forced ? 'symptom' : undefined);
     case 'weight': return [parseWeight(clause, t)];
     case 'glucose': return [parseGlucose(clause, t)];
     case 'blood_pressure': return [parseBP(clause, t)];
@@ -151,6 +196,6 @@ export function parseClause(clause: string, ctx: ParseCtx, forced?: ItemType): P
 }
 
 export function parseInput(text: string, ctx: ParseCtx): ParsedItem[] {
-  const clauses = splitClauses(normalize(text), ctx.prescriptions);
+  const clauses = splitClauses(normalize(text), ctx);
   return clauses.flatMap((c) => parseClause(c, ctx));
 }

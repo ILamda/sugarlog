@@ -1,4 +1,5 @@
-import type { EventRow, Rx, Settings } from '../shared/types';
+import type { EventRow, LexRow, Rx, Settings } from '../shared/types';
+import type { LexEntry } from '../parser';
 import { DEFAULT_SETTINGS } from '../shared/types';
 
 export interface User { id: string; email: string; timezone: string; settings: Settings }
@@ -12,6 +13,7 @@ export function parseSettings(raw: string | null): Settings {
   return {
     slots: { ...DEFAULT_SETTINGS.slots, ...(s.slots ?? {}) },
     checklist: { ...DEFAULT_SETTINGS.checklist, ...(s.checklist ?? {}) },
+    notify: { ...DEFAULT_SETTINGS.notify, ...(s.notify ?? {}) },
   };
 }
 
@@ -28,6 +30,26 @@ export async function listRx(db: D1Database, userId: string, activeOnly = false)
   const q = `SELECT * FROM prescriptions WHERE user_id = ?${activeOnly ? ' AND active = 1' : ''} ORDER BY created_at`;
   const { results } = await db.prepare(q).bind(userId).all();
   return results.map(rowToRx);
+}
+
+export async function listLexicon(db: D1Database, userId: string): Promise<LexRow[]> {
+  const { results } = await db.prepare(
+    `SELECT id, phrase, kind, item, base_value, source FROM lexicon WHERE user_id = ? ORDER BY created_at DESC LIMIT 500`,
+  ).bind(userId).all<LexRow>();
+  return results;
+}
+export const toLexEntries = (rows: LexRow[]): LexEntry[] =>
+  rows.map((r) => ({ phrase: r.phrase, kind: r.kind, item: r.item, base: r.base_value }));
+
+/** 같은 표현이 있으면 덮어쓴다. 사용자가 가르친 것은 AI 결과로 덮지 않는다. */
+export async function learn(db: D1Database, userId: string, e: { phrase: string; kind: string; item: string; base?: number | null; source: 'user' | 'ai' }) {
+  const phrase = e.phrase.trim().slice(0, 80);
+  if (!phrase) return;
+  await db.prepare(
+    `INSERT INTO lexicon (id, user_id, phrase, kind, item, base_value, source, created_at) VALUES (?,?,?,?,?,?,?,?)
+     ON CONFLICT (user_id, kind, phrase) DO UPDATE SET item = excluded.item, base_value = excluded.base_value, source = excluded.source
+     WHERE excluded.source = 'user' OR lexicon.source = 'ai'`,
+  ).bind(uuid(), userId, phrase, e.kind, e.item, e.base ?? null, e.source, nowIso()).run();
 }
 
 export const EVENT_SELECT = `SELECT e.id, e.entry_id, e.type, e.occurred_at, e.local_date, e.time_precision, e.is_late,

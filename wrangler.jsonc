@@ -8,6 +8,10 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
+  // AI 분류 (무료 한도). 규칙으로 못 잡은 문장만 보낸다.
+  "ai": { "binding": "AI" },
+  // 놓친 기록 알림 확인
+  "triggers": { "crons": ["*/15 * * * *"] },
   "d1_databases": [
     {
       "binding": "DB",

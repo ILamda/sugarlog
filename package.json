@@ -4,14 +4,16 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite build && wrangler dev",
+    "dev": "vite build && wrangler dev -c wrangler.dev.jsonc",
     "dev:web": "vite",
     "build": "vite build",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "db:local": "wrangler d1 migrations apply sugarlog --local",
     "db:remote": "wrangler d1 migrations apply sugarlog --remote",
-    "deploy": "vite build && wrangler deploy"
+    "deploy": "vite build && wrangler deploy",
+    "dev:ai": "vite build && wrangler dev",
+    "vapid": "node scripts/vapid.mjs"
   },
   "dependencies": {
     "hono": "^4.6.0",
