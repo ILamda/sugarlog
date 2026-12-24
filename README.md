@@ -45,10 +45,6 @@ npm install
 ```
 
 ```bash
-npm run db:local
-```
-
-```bash
 npm run dev
 ```
 
@@ -61,67 +57,27 @@ npm test
 
 ## Cloudflare에 올리기 (무료 플랜, 결제 수단 등록 불필요)
 
-1. Cloudflare 로그인
+명령줄 없이 Cloudflare 화면에서 배포할 수 있다.
 
-```bash
-npx wrangler login
-```
+1. Cloudflare 화면 → **Storage & databases → D1 SQL Database → Create** 에서 이름 `sugarlog`로 데이터베이스를 만든다.
+2. 만들어진 데이터베이스의 **Database ID**를 `wrangler.jsonc`와 `wrangler.dev.jsonc`의 `database_id`에 넣는다.
+3. **Workers & Pages → Create → Import a repository** 로 이 저장소를 연결한다.
+   - Build command: `npm run build`
+   - Deploy command: `npx wrangler deploy`
+4. 배포된 주소에서 **바로 첫 계정을 만든다.** 첫 계정만 초대 코드 없이 가입되고, 그 뒤로는 가입이 닫힌다.
 
-2. 데이터베이스 만들기 → 출력된 `database_id`를 `wrangler.jsonc`에 붙여 넣기
+테이블은 서버가 첫 요청 때 스스로 만든다(`src/server/migrate.ts`). 알림 서명 키도 처음 쓸 때 스스로 만들어 DB에 보관하므로 따로 설정할 것이 없다.
+이후에는 브랜치에 올릴 때마다 자동으로 다시 배포된다.
 
-```bash
-npx wrangler d1 create sugarlog
-```
+### 알림
 
-3. 테이블 만들기
-
-```bash
-npm run db:remote
-```
-
-4. 배포
-
-```bash
-npm run deploy
-```
-
-5. 배포된 주소에서 **바로 첫 계정을 만든다.** 첫 계정만 초대 코드 없이 가입되고, 그 뒤로는 가입이 닫힌다.
-
-### 알림 켜기 (선택)
-
-1. 키 한 쌍 만들기
-
-```bash
-npm run vapid
-```
-
-2. 출력된 값을 각각 넣기
-
-```bash
-npx wrangler secret put VAPID_PUBLIC_KEY
-```
-
-```bash
-npx wrangler secret put VAPID_PRIVATE_JWK
-```
-
-3. 연락처 넣기 (`mailto:내이메일` 형식. 푸시 서비스가 요구함)
-
-```bash
-npx wrangler secret put VAPID_SUBJECT
-```
-
-4. 앱의 설정 → 알림 → "이 기기에서 알림 받기". 기기마다 한 번씩 켠다.
-   아이폰·아이패드는 먼저 "홈 화면에 추가"한 뒤 그 앱 안에서 켜야 한다.
+앱의 설정 → 알림 → "이 기기에서 알림 받기". 기기마다 한 번씩 켠다.
+아이폰·아이패드는 먼저 "홈 화면에 추가"한 뒤 그 앱 안에서 켜야 한다.
 
 푸시에는 내용이 실리지 않는다. 기기가 신호를 받은 뒤 서버에서 문구를 가져와 보여 주므로 건강 정보가 푸시 서비스를 거치지 않는다.
 
 ### 초대
 
-다른 사람을 초대하려면 초대 코드를 설정한다.
-
-```bash
-npx wrangler secret put INVITE_CODE
-```
+다른 사람을 초대하려면 Worker의 **Settings → Variables and Secrets** 에 `INVITE_CODE`(Secret)를 추가한다.
 
 휴대폰·태블릿에서는 브라우저 메뉴의 "홈 화면에 추가"로 앱처럼 쓸 수 있다.

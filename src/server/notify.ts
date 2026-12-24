@@ -1,7 +1,7 @@
 import { addDays, atLocal, localDateStr, toLocal } from '../parser/time';
 import type { Rx } from '../shared/types';
 import { listRx, nowIso, parseSettings, uuid, type User } from './db';
-import { pushConfigured, pushToUser, type PushEnv } from './push';
+import { pushToUser, type PushEnv } from './push';
 import { medRows, type MedEv } from './today';
 
 export interface Due { key: string; body: string; payload: { rxId: string; slot: string | null; inj?: boolean } }
@@ -62,7 +62,6 @@ export function computeDue(user: User, rxs: Rx[], todayMeds: MedEv[], recentInje
 
 /** 15분마다 실행: 기기를 등록한 사용자만 확인 */
 export async function runNotifications(db: D1Database, env: PushEnv, now = new Date()): Promise<number> {
-  if (!pushConfigured(env)) return 0;
   const { results: users } = await db.prepare(
     `SELECT u.id, u.email, u.timezone, u.settings FROM users u WHERE EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.user_id = u.id)`,
   ).all<any>();

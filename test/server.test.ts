@@ -58,7 +58,7 @@ describe('놓쳤을 때만 알림', () => {
 describe('푸시 서명', () => {
   it('만든 토큰이 공개키로 검증됨', async () => {
     const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
-    const env = { VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)), VAPID_PUBLIC_KEY: 'x', VAPID_SUBJECT: 'mailto:a@b.c' };
+    const env = { privateJwk: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)), subject: 'mailto:a@b.c' };
     const jwt = await vapidJwt(env, 'https://fcm.googleapis.com');
     const [h, b, s] = jwt.split('.');
     const dec = (x: string) => Uint8Array.from(atob(x.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));

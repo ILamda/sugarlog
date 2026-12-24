@@ -6,7 +6,8 @@ import { DEFAULT_SETTINGS, SLOT_ORDER, type Rx } from '../shared/types';
 import { hashPassword, randomToken, safeEqual, sha256 } from './auth';
 import { EVENT_SELECT, getEvent, insertEvent, learn, listLexicon, listRx, nowIso, parseSettings, toLexEntries, uuid, type NewEvent, type User } from './db';
 import { runNotifications } from './notify';
-import { pushConfigured, pushToUser } from './push';
+import { ensureMigrated } from './migrate';
+import { getVapid, pushToUser, rememberOrigin } from './push';
 import { ctxFor, ingest, toNewEvent } from './ingest';
 import { buildToday } from './today';
 
@@ -291,7 +292,7 @@ app.delete('/lexicon/:id', async (c) => {
 // ── 알림 ──
 app.get('/push/status', async (c) => {
   const n = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?`).bind(c.get('user').id).first<{ n: number }>();
-  return c.json({ configured: pushConfigured(c.env), publicKey: c.env.VAPID_PUBLIC_KEY ?? null, devices: n?.n ?? 0 });
+  return c.json({ configured: true, publicKey: (await getVapid(c.env.DB, c.env)).publicKey, devices: n?.n ?? 0 });
 });
 
 app.post('/push/subscribe', async (c) => {
@@ -301,6 +302,7 @@ app.post('/push/subscribe', async (c) => {
     `INSERT INTO push_subscriptions (id, user_id, endpoint, created_at) VALUES (?,?,?,?)
      ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id`,
   ).bind(uuid(), c.get('user').id, endpoint, nowIso()).run();
+  await rememberOrigin(c.env.DB, new URL(c.req.url).origin);
   return c.json({ ok: true });
 });
 
@@ -312,7 +314,6 @@ app.post('/push/unsubscribe', async (c) => {
 
 app.post('/push/test', async (c) => {
   const user = c.get('user');
-  if (!pushConfigured(c.env)) return c.json({ error: '서버에 알림 키가 아직 설정되지 않았어요.' }, 400);
   await c.env.DB.prepare(`INSERT INTO notifications_sent (id, user_id, ref_key, body, payload, sent_at) VALUES (?,?,?,?,?,?)`)
     .bind(uuid(), user.id, `test:${Date.now()}`, '알림이 잘 도착했어요.', '{}', nowIso()).run();
   const ok = await pushToUser(c.env.DB, c.env, user.id);
@@ -430,12 +431,15 @@ app.get('/export', async (c) => {
 app.all('*', (c) => c.json({ error: '없는 주소예요.' }, 404));
 
 export default {
-  fetch(req: Request, env: Env, ctx: ExecutionContext) {
-    if (new URL(req.url).pathname.startsWith('/api/')) return app.fetch(req, env, ctx);
+  async fetch(req: Request, env: Env, ctx: ExecutionContext) {
+    if (new URL(req.url).pathname.startsWith('/api/')) {
+      await ensureMigrated(env.DB);
+      return app.fetch(req, env, ctx);
+    }
     return env.ASSETS.fetch(req);
   },
   // 15분마다: 기준 시각이 지났는데 기록이 없는 것만 알림
   async scheduled(_: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(runNotifications(env.DB, env));
+    ctx.waitUntil(ensureMigrated(env.DB).then(() => runNotifications(env.DB, env)));
   },
 };
