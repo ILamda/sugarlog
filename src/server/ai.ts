@@ -2,7 +2,7 @@
  * AI는 "이 문장 조각이 어떤 종류인가"만 답한다.
  * 숫자·단위·시간·강도 계산과 저장은 전부 서버 규칙이 한다.
  */
-export const AI_LABELS = ['weight', 'glucose', 'blood_pressure', 'medication', 'injection', 'mood_negative', 'mood_positive', 'symptom', 'note'] as const;
+export const AI_LABELS = ['weight', 'glucose', 'blood_pressure', 'medication', 'injection', 'mood_negative', 'mood_positive', 'symptom', 'food', 'note'] as const;
 export type AiLabel = (typeof AI_LABELS)[number];
 export interface AiResult { type: AiLabel; conf: number }
 
@@ -19,6 +19,7 @@ const SYSTEM = `너는 한국어 건강 기록 문장을 분류하는 분류기�
 - mood_negative: 부정적인 기분·감정 (우울, 슬픔, 짜증 아닌 전반적 기분 저하)
 - mood_positive: 긍정적인 기분·감정
 - symptom: 몸이나 마음의 증상·상태 (메스꺼움, 통증, 피로, 불안, 짜증, 식욕, 수면 문제 등)
+- food: 무언가를 먹었다/마셨다 (간식, 음료, 식사)
 - note: 위 어느 것도 아니거나, 앞으로 할 일·계획·질문·일반 메모
 수치를 해석하거나 설명하지 말고, 아래 JSON 형식으로만 답한다. 다른 글은 쓰지 않는다.
 {"labels":[{"i":0,"type":"symptom","conf":0.9}]}

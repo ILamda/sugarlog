@@ -176,6 +176,7 @@ export function SettingsPage({ me, reload, onLogout }: { me: Me; reload: () => v
   const [slots, setSlots] = useState(me.settings.slots);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
+  const [target, setTarget] = useState({ lo: String(me.settings.glucoseTarget.lo), hi: String(me.settings.glucoseTarget.hi) });
 
   const load = useCallback(() => api<{ prescriptions: Rx[] }>('/prescriptions').then((r) => setRxs(r.prescriptions)).catch((e) => setError(e.message)), []);
   useEffect(() => { load(); }, [load]);
@@ -233,6 +234,23 @@ export function SettingsPage({ me, reload, onLogout }: { me: Me; reload: () => v
             {k === 'weight' ? '체중' : '혈당'}
           </label>
         ))}
+      </section>
+      <section>
+        <h2>변화 탭</h2>
+        <p className="muted small">혈당 그래프에 띠로 표시할 공복 목표 범위예요. 담당 선생님이 알려 준 범위가 있으면 그걸 넣어 주세요.</p>
+        <div className="row2">
+          <label className="field"><span>낮은 쪽 (mg/dL)</span><input inputMode="numeric" value={target.lo} onChange={(e) => setTarget({ ...target, lo: e.target.value })} /></label>
+          <label className="field"><span>높은 쪽 (mg/dL)</span><input inputMode="numeric" value={target.hi} onChange={(e) => setTarget({ ...target, hi: e.target.value })} /></label>
+        </div>
+        <button className="btn" onClick={() => {
+          const lo = +target.lo, hi = +target.hi;
+          if (!(lo >= 40 && hi <= 400 && lo < hi)) { setError('목표 범위를 확인해 주세요 (40~400, 낮은 쪽 < 높은 쪽).'); return; }
+          setError(''); patch({ glucoseTarget: { lo, hi } }, '목표 범위를 저장했어요.');
+        }}>범위 저장</button>
+        <label className="toggle">
+          <input type="checkbox" checked={me.settings.features.period} onChange={(e) => patch({ features: { period: e.target.checked } }, '저장했어요.')} />
+          생리주기 보기
+        </label>
       </section>
       {saved && <p className="muted small" role="status">{saved}</p>}
 

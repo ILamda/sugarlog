@@ -66,3 +66,41 @@ describe('푸시 서명', () => {
     expect(JSON.parse(new TextDecoder().decode(dec(b)))).toMatchObject({ aud: 'https://fcm.googleapis.com', sub: 'mailto:a@b.c' });
   });
 });
+
+import { buildAdherence, buildPeriods, summarize } from '../src/server/trends';
+
+describe('변화 집계', () => {
+  const ev = (o: any) => ({ type: 'note', occurred_at: `${o.local_date}T03:00:00.000Z`, value_num: null, value_num2: null, context: null, name: null, ref_id: null, slot: null, status: null, ...o });
+  it('생리주기: 평균과 다음 예상', () => {
+    const evs = [
+      ev({ type: 'period', status: 'start', local_date: '2026-10-01' }), ev({ type: 'period', status: 'end', local_date: '2026-10-05' }),
+      ev({ type: 'period', status: 'start', local_date: '2026-10-29' }), ev({ type: 'period', status: 'start', local_date: '2026-10-31' }),
+      ev({ type: 'period', status: 'start', local_date: '2026-11-28' }),
+    ];
+    const { periods, cycle } = buildPeriods(evs, '2026-12-10');
+    expect(cycle).toMatchObject({ count: 3, avgCycle: 29, avgLength: 5, nextExpected: '2026-12-27' });
+    expect(periods[0]).toEqual({ start: '2026-10-01', end: '2026-10-05', estimated: false });
+    expect(periods[2]).toEqual({ start: '2026-11-28', end: '2026-12-02', estimated: true });
+  });
+  it('복약: 다 먹음 / 일부 / 기록 없음', () => {
+    const rx: any = { id: 'r', kind: 'pill', daily_plan: { 아침: 1, 저녁: 1 }, start_date: null };
+    const evs = [
+      ev({ type: 'med', status: 'taken', value_num: 1, slot: '아침', ref_id: 'r', local_date: '2026-12-01' }),
+      ev({ type: 'med', status: 'taken', value_num: 1, slot: '저녁', ref_id: 'r', local_date: '2026-12-01' }),
+      ev({ type: 'med', status: 'taken', value_num: 1, slot: '아침', ref_id: 'r', local_date: '2026-12-02' }),
+    ];
+    const { days, bySlot } = buildAdherence(evs, [rx], '2026-11-30', '2026-12-03');
+    expect(days.map((d) => [d.tracked, d.taken])).toEqual([[false, 0], [true, 2], [true, 1], [true, 0]]);
+    expect(bySlot.find((s) => s.slot === '아침')).toMatchObject({ taken: 2, days: 3 });
+  });
+  it('간식은 끼니를 빼고 센다', () => {
+    const evs = [
+      ev({ type: 'food', context: '간식', name: '쿠키', status: 'sweet', local_date: '2026-12-01' }),
+      ev({ type: 'food', context: '식사', name: '점심', local_date: '2026-12-01' }),
+      ev({ type: 'weight', value_num: 88, local_date: '2026-12-01' }), ev({ type: 'weight', value_num: 87, local_date: '2026-12-03' }),
+    ];
+    const t = summarize(evs, [], '2026-12-01', '2026-12-03', '2026-12-03');
+    expect(t.food).toMatchObject({ total: 1, days: [{ date: '2026-12-01', snacks: 1, sweets: 1 }] });
+    expect(t.weight[1]).toMatchObject({ value: 87, avg7: 87.5 });
+  });
+});

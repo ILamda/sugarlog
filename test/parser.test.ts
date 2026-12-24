@@ -85,7 +85,7 @@ describe('약', () => {
   });
   it('약간/예약은 약이 아님', () => {
     expect(p('약간 울렁')[0].type).toBe('symptom');
-    expect(p('저녁에 병원 예약')[0].type).toBe('note');
+    expect(p('저녁에 병원 예약')[0].type).toBe('appointment');
   });
   it('해야 할 일은 기록 아님', () => {
     expect(p('저녁약 먹어야 하는데')[0].type).toBe('note');
@@ -172,4 +172,72 @@ describe('못 알아들은 뒷부분 보존', () => {
   });
   it('짧은 꼬리는 안 자름', () => expect(p('마운자로 맞고 왔음')).toHaveLength(1));
   it('식후 혈당은 그대로', () => expect(p('점심 먹고 2시간 혈당 178', '15:00')).toHaveLength(1));
+});
+
+describe('병원 예약', () => {
+  it('다음주 화요일 오후 2시 내분비내과', () => {
+    const [a] = p('다음주 화요일 오후 2시 내분비내과');
+    expect(a).toMatchObject({ type: 'appointment', name: '내분비내과', precision: 'exact' });
+    expect(day(a.occurredAt)).toBe('2026-12-29');
+    expect(hm(a.occurredAt)).toBe('14:00');
+  });
+  it('내일 2시 병원 예약 → 오후', () => {
+    const [a] = p('내일 2시 병원 예약');
+    expect(day(a.occurredAt)).toBe('2026-12-25');
+    expect(hm(a.occurredAt)).toBe('14:00');
+  });
+  it('날짜만', () => {
+    const [a] = p('1월 5일 안과 예약');
+    expect(a).toMatchObject({ type: 'appointment', name: '안과', precision: 'day' });
+    expect(day(a.occurredAt)).toBe('2027-01-05');
+  });
+  it('30일 내과 예약', () => expect(day(p('30일 내과 예약')[0].occurredAt)).toBe('2026-12-30'));
+  it('금요일 10시 반 치과', () => {
+    const [a] = p('금요일 10시 반 치과 예약');
+    expect(day(a.occurredAt)).toBe('2026-12-25');
+    expect(hm(a.occurredAt)).toBe('10:30');
+  });
+  it('다녀온 건 예약 아님', () => expect(p('어제 병원 다녀옴')[0].type).toBe('note'));
+  it('예약 + 메모', () => expect(p('다음주 월요일 3시 내분비내과 예약 피검사')[0]).toMatchObject({ type: 'appointment', context: '피검사' }));
+});
+
+describe('생리', () => {
+  it('시작', () => expect(p('생리 시작')[0]).toMatchObject({ type: 'period', status: 'start', precision: 'day' }));
+  it('어제 시작', () => expect(day(p('어제 생리 시작했어')[0].occurredAt)).toBe('2026-12-23'));
+  it('끝', () => expect(p('생리 끝남')[0]).toMatchObject({ type: 'period', status: 'end' }));
+  it('3일차', () => {
+    const [a] = p('생리 3일차');
+    expect(a.status).toBe('start');
+    expect(day(a.occurredAt)).toBe('2026-12-22');
+  });
+  it('양', () => expect(p('생리 양 많음')[0]).toMatchObject({ type: 'period', status: 'flow', context: '많음' }));
+  it('생리통은 증상', () => expect(p('생리통 심함')[0]).toMatchObject({ type: 'symptom', name: '생리통', value: 4 }));
+  it('예정은 기록 아님', () => expect(p('생리 곧 할 것 같음')[0].type).toBe('note'));
+});
+
+describe('먹은 것', () => {
+  it('간식 쿠키 2개', () => expect(p('간식 쿠키 2개')[0]).toMatchObject({ type: 'food', name: '쿠키', value: 2, unit: '개', context: '간식', status: 'sweet' }));
+  it('아이스크림 먹음', () => expect(p('아이스크림 먹음')[0]).toMatchObject({ type: 'food', name: '아이스크림', context: '간식', status: 'sweet' }));
+  it('콜라 마심', () => expect(p('콜라 한 캔 마셨어')[0]).toMatchObject({ type: 'food', name: '콜라', value: 1, unit: '캔', context: '음료', status: 'sweet' }));
+  it('야식', () => expect(p('야식으로 라면 먹음')[0]).toMatchObject({ type: 'food', name: '라면', context: '야식' }));
+  it('끼니', () => expect(p('점심 먹음')[0]).toMatchObject({ type: 'food', context: '식사', name: '점심' }));
+  it('끼니 메뉴', () => expect(p('점심에 김치찌개 먹었어')[0]).toMatchObject({ type: 'food', name: '김치찌개', context: '식사' }));
+  it('약과는 약이 아님', () => expect(p('약과 먹음')[0]).toMatchObject({ type: 'food', name: '약과', status: 'sweet' }));
+  it('약 먹음은 여전히 약', () => expect(p('약 먹음')[0].type).toBe('med'));
+  it('약 + 간식', () => expect(p('아침약 먹고 초코파이 먹음').map((x) => x.type)).toEqual(['med', 'food']));
+  it('간식 + 기분', () => expect(p('케이크 먹고 기분 좋음').map((x) => x.type)).toEqual(['food', 'mood']));
+  it('식후 혈당은 한 건', () => expect(p('점심 먹고 2시간 혈당 178', '15:00').map((x) => x.type)).toEqual(['glucose']));
+  it('간식 + 혈당', () => {
+    const r = p('쿠키 먹고 혈당 180');
+    expect(r.map((x) => x.type)).toEqual(['food', 'glucose']);
+    expect(r[0].name).toBe('쿠키');
+    expect(r[1]).toMatchObject({ value: 180, context: '식후' });
+  });
+  it('먹어야지는 기록 아님', () => expect(p('간식 먹어야지')[0].type).toBe('note'));
+  it('안 먹음은 기록 아님', () => expect(p('오늘 간식 안 먹음')[0].type).toBe('note'));
+  it('어제 저녁에 떡볶이', () => {
+    const [a] = p('어제 저녁에 떡볶이 먹었어');
+    expect(a).toMatchObject({ type: 'food', name: '떡볶이' });
+    expect(day(a.occurredAt)).toBe('2026-12-23');
+  });
 });

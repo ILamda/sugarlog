@@ -14,6 +14,8 @@ export function parseSettings(raw: string | null): Settings {
     slots: { ...DEFAULT_SETTINGS.slots, ...(s.slots ?? {}) },
     checklist: { ...DEFAULT_SETTINGS.checklist, ...(s.checklist ?? {}) },
     notify: { ...DEFAULT_SETTINGS.notify, ...(s.notify ?? {}) },
+    glucoseTarget: { ...DEFAULT_SETTINGS.glucoseTarget, ...(s.glucoseTarget ?? {}) },
+    features: { ...DEFAULT_SETTINGS.features, ...(s.features ?? {}) },
   };
 }
 

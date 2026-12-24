@@ -1,6 +1,6 @@
 import type { ItemType, ParseCtx, ParsedItem, RxLite } from './types';
 import { parseTime, type TimeResult } from './time';
-import { baseType, isQuery, patternOf, BP_RE, INJ_WORD } from './classify';
+import { baseType, isQuery, patternOf, BP_RE, DRINK, INJ_WORD, PLACE, SNACK_WORD, SWEET } from './classify';
 import { clamp, CRISIS, findFeelings, isGone, modifier, MODIFIER_WORDS } from './lexicon';
 import { normalize, splitClauses } from './split';
 
@@ -164,6 +164,58 @@ function parseFeelings(clause: string, t: TimeResult, ctx: ParseCtx, forced?: 'm
   });
 }
 
+function parseAppointment(clause: string, ctx: ParseCtx): ParsedItem {
+  const t = parseTime(clause, ctx, { future: true });
+  const it = base('appointment', clause, t);
+  it.name = clause.match(PLACE)?.[0] ?? '병원';
+  const memo = t.rest.replace(PLACE, ' ').replace(/예약(함|했음|했어|해둠|잡음|잡았어|있음|있어)?|에\s|오전|오후/g, ' ').replace(/\s+/g, ' ').trim();
+  if (memo.length >= 2) it.context = memo;
+  if (t.at.getTime() < ctx.now.getTime() - 3600000) it.warnings.push('이미 지난 시각이에요. 날짜를 확인해 주세요');
+  return it;
+}
+
+function parsePeriod(clause: string, t: TimeResult): ParsedItem[] {
+  const it = base('period', clause, t);
+  it.name = '생리';
+  if (t.precision === 'now') it.precision = 'day';
+  const flow = /양(이|은|도)?\s*(너무\s*|엄청\s*|진짜\s*|좀\s*)?많|콸콸|쏟아/.test(clause) ? '많음'
+    : /양(이|은|도)?\s*(너무\s*|좀\s*)?(적|줄)|조금\s*나/.test(clause) ? '적음'
+    : /비침|비쳐|묻어|갈색/.test(clause) ? '비침'
+    : /양(이|은|도)?\s*보통/.test(clause) ? '보통' : undefined;
+  it.context = flow;
+  const nth = clause.match(/(\d+)\s*일\s*(차|째)/);
+  if (/끝|멈췄|멈춤|멎/.test(clause)) it.status = 'end';
+  else if (nth) {
+    // "생리 3일차" → 시작일은 이틀 전
+    it.status = 'start';
+    it.value = +nth[1];
+    it.occurredAt = new Date(t.at.getTime() - (+nth[1] - 1) * 86400000);
+  } else if (flow && !/시작|터졌|터짐/.test(clause)) it.status = 'flow';
+  else it.status = 'start';
+  return [it];
+}
+
+const MEAL_ONLY = /^(아침|점심|저녁|밥|식사|끼니)?(밥|식사)?$/;
+
+function parseFood(clause: string, t: TimeResult): ParsedItem {
+  const it = base('food', clause, t);
+  let s = t.rest;
+  const c = s.match(/(\d+(?:\.\d+)?|한|두|세|네|반)\s*(개|조각|봉지|봉|잔|컵|캔|병|쪽|입|숟갈|스푼|줄|판|그릇|공기|알|장)/);
+  if (c) { it.value = KNUM[c[1]] ?? +c[1]; it.unit = c[2]; s = s.replace(c[0], ' '); }
+  const what = s
+    .replace(/(먹었(는데|어요|어|음|다|네)?|먹음|먹고|먹은|먹는\s*중|흡입(함|했어|했음)?|마셨(어요|어|음|다)?|마심|마시고|마신|드심|들이켰(어|음)?|때웠(어|음)?|때움)/g, ' ')
+    .replace(/(간식|야식|디저트|후식|군것질|주전부리)(으로|로|은|는|이|을|를)?/g, ' ')
+    .replace(/(아침|점심|저녁)(으로|에|은|는|을|를)?(?=\s|$)/g, ' ')
+    .replace(/방금|아까|또|좀|조금|많이|너무|그냥|하나|함$/g, ' ')
+    .replace(/[.!~…ㅠㅜㅋㅎ]+/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/(을|를|이랑|랑|도|만)$/, '');
+  const meal = !what || MEAL_ONLY.test(what.replace(/\s/g, ''));
+  it.context = /야식/.test(clause) ? '야식' : SNACK_WORD.test(clause) ? '간식' : meal ? '식사' : DRINK.test(clause) ? '음료' : t.slots.length && !SWEET.test(clause) ? '식사' : '간식';
+  it.name = meal && it.context === '식사' ? (t.slots[0] ?? '식사') : what || it.context;
+  if (SWEET.test(clause)) it.status = 'sweet';
+  return it;
+}
+
 function esc(s: string) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s*'); }
 
 /** 절 하나를 특정 종류로 해석 (type 생략 시 규칙으로 분류) */
@@ -184,6 +236,9 @@ export function parseClause(clause: string, ctx: ParseCtx, forced?: ItemType, po
 
 function parseTyped(type: ItemType, clause: string, t: TimeResult, ctx: ParseCtx, forced: boolean, polarity?: 1 | -1): ParsedItem[] {
   switch (type) {
+    case 'food': return [parseFood(clause, t)];
+    case 'appointment': return [parseAppointment(clause, ctx)];
+    case 'period': return parsePeriod(clause, t);
     case 'mood': return parseFeelings(clause, t, ctx, forced ? 'mood' : undefined, polarity);
     case 'symptom': return parseFeelings(clause, t, ctx, forced ? 'symptom' : undefined);
     case 'weight': return [parseWeight(clause, t)];
@@ -197,5 +252,14 @@ function parseTyped(type: ItemType, clause: string, t: TimeResult, ctx: ParseCtx
 
 export function parseInput(text: string, ctx: ParseCtx): ParsedItem[] {
   const clauses = splitClauses(normalize(text), ctx);
-  return clauses.flatMap((c) => parseClause(c, ctx));
+  return clauses.flatMap((c) => {
+    const items = parseClause(c, ctx);
+    // "쿠키 먹고 혈당 180": 혈당(식후) 한 건 + 먹은 것 한 건. 끼니 이름만 있으면 혈당만.
+    const m = items.length === 1 && items[0].type === 'glucose' ? c.match(/^(.+?)\s*먹고(?:\s*나서)?\s/) : null;
+    if (m) {
+      const [food] = parseClause(`${m[1]} 먹음`, ctx);
+      if (food.type === 'food' && food.context !== '식사') return [food, ...items];
+    }
+    return items;
+  });
 }

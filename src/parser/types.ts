@@ -1,5 +1,5 @@
 export type Precision = 'now' | 'exact' | 'approx' | 'day';
-export type ItemType = 'weight' | 'glucose' | 'blood_pressure' | 'med' | 'injection' | 'mood' | 'symptom' | 'note' | 'query';
+export type ItemType = 'weight' | 'glucose' | 'blood_pressure' | 'med' | 'injection' | 'mood' | 'symptom' | 'appointment' | 'period' | 'food' | 'note' | 'query';
 
 /** 개인 사전 항목 */
 export interface LexEntry { phrase: string; kind: 'pattern' | 'mood' | 'symptom'; item: string; base?: number | null }
@@ -33,7 +33,7 @@ export interface ParsedItem {
   context?: string;
   name?: string;
   slot?: string;
-  status?: 'taken' | 'skipped';
+  status?: 'taken' | 'skipped' | 'start' | 'end' | 'flow' | 'sweet';
   rxId?: string;
   /** query일 때 무엇에 대한 질문인지 */
   queryOf?: ItemType;

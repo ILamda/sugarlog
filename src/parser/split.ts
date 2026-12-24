@@ -19,6 +19,8 @@ function splitConnective(s: string, rxs: Cx): string[] {
     if (!left || !right) continue;
     if (baseType(left, rxs) === 'note') continue;
     const rightParts = splitConnective(right, rxs);
+    // "점심 먹고 2시간 혈당 178"은 식후 혈당 한 건 (먹은 것은 따로 뽑아낸다)
+    if (baseType(left, rxs) === 'food' && baseType(rightParts[0], rxs) === 'glucose') continue;
     // 뒤쪽을 못 알아들어도 내용이 있으면 따로 남긴다 (메모로라도 보존)
     if (baseType(rightParts[0], rxs) === 'note' && right.replace(/\s/g, '').length < 4) continue;
     return [left, ...rightParts];

@@ -81,6 +81,18 @@ export async function buildToday(db: D1Database, user: User): Promise<TodayData>
     }
   }
 
+  const { results: appts } = await db.prepare(
+    `SELECT occurred_at, time_precision, name, context FROM events WHERE user_id = ? AND type = 'appointment' AND deleted_at IS NULL
+     AND occurred_at >= ? ORDER BY occurred_at LIMIT 5`,
+  ).bind(user.id, new Date(now.getTime() - 2 * 3600000).toISOString()).all<{ occurred_at: string; time_precision: string; name: string | null; context: string | null }>();
+  for (const a of appts) {
+    const L = toLocal(new Date(a.occurred_at), tz);
+    const d = localDateStr(new Date(a.occurred_at), tz);
+    const diff = Math.round((Date.parse(d) - Date.parse(today)) / 86400000);
+    const when = `${diff === 0 ? '오늘' : diff === 1 ? '내일' : `${L.getUTCMonth() + 1}월 ${L.getUTCDate()}일 ${WD[L.getUTCDay()]}`}${a.time_precision === 'day' ? '' : ` ${L.toISOString().slice(11, 16)}`}`;
+    upcoming.push({ title: `${a.name ?? '병원'}${a.context ? ` · ${a.context}` : ''}`, sub: when });
+  }
+
   // 남은 약
   for (const rx of pills) {
     if (rx.total_units == null) continue;

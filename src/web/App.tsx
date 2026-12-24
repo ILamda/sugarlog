@@ -5,9 +5,10 @@ import { Auth } from './Auth';
 import { Home } from './Home';
 import { Timeline } from './Timeline';
 import { SettingsPage } from './SettingsPage';
+import { Trends } from './Trends';
 
 export interface Me { email: string; timezone: string; settings: Settings }
-type Tab = 'home' | 'log' | 'settings';
+type Tab = 'home' | 'trends' | 'log' | 'settings';
 
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
@@ -31,11 +32,12 @@ export function App() {
     <div className="app">
       <main className="page">
         {tab === 'home' && <Home me={me} goSettings={() => setTab('settings')} />}
+        {tab === 'trends' && <Trends me={me} />}
         {tab === 'log' && <Timeline me={me} />}
         {tab === 'settings' && <SettingsPage me={me} reload={load} onLogout={() => setMe(null)} />}
       </main>
       <nav className="tabs" aria-label="화면 이동">
-        {([['home', '홈'], ['log', '기록'], ['settings', '설정']] as [Tab, string][]).map(([k, label]) => (
+        {([['home', '홈'], ['trends', '변화'], ['log', '기록'], ['settings', '설정']] as [Tab, string][]).map(([k, label]) => (
           <button key={k} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>{label}</button>
         ))}
       </nav>

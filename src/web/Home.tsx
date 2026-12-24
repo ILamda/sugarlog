@@ -89,11 +89,15 @@ export function Home({ me, goSettings }: { me: Me; goSettings: () => void }) {
 
   return (
     <>
+      <header className="brand">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden><rect x="3" y="3" width="18" height="18" rx="6" fill="var(--accent)" /><path d="M7.5 14c1.8 0 2-5 4.5-5s2.7 5 4.5 5" fill="none" stroke="var(--accent-fg)" strokeWidth="1.8" strokeLinecap="round" /></svg>
+        <span>SugarLog</span>
+      </header>
       <h1 className="date">{today ? dayLabel(today.date, true).replace('오늘 · ', '') : '\u00a0'}</h1>
 
       <form className="entry" onSubmit={submit}>
         <textarea
-          ref={inputRef} rows={1} value={text} placeholder="대충 적어도 돼요" aria-label="기록 입력" enterKeyHint="send"
+          ref={inputRef} rows={1} value={text} placeholder="대충 적어도 돼요 · 몸무게 88, 간식 쿠키 2개" aria-label="기록 입력" enterKeyHint="send"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
         />

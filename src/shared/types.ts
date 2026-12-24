@@ -39,12 +39,16 @@ export interface Settings {
   slots: Record<string, string>;
   checklist: { weight: boolean; glucose: boolean };
   notify: { graceMin: number; quietStart: string; quietEnd: string };
+  glucoseTarget: { lo: number; hi: number };
+  features: { period: boolean };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   slots: { 아침: '08:00', 점심: '12:30', 저녁: '19:00', '자기 전': '23:00' },
   checklist: { weight: true, glucose: false },
   notify: { graceMin: 120, quietStart: '23:00', quietEnd: '07:00' },
+  glucoseTarget: { lo: 80, hi: 130 },
+  features: { period: true },
 };
 export const SYMPTOM_CHOICES = ['메스꺼움', '구토', '짜증', '어지러움', '피로', '불안', '집중 저하', '두통', '복통', '변비', '설사', '식욕 저하', '폭식', '불면', '식은땀·떨림', '생리통'];
 export const SLOT_ORDER = ['아침', '점심', '저녁', '자기 전'];
@@ -53,6 +57,32 @@ export type ResultItem =
   | { kind: 'saved'; event: EventRow; warnings: string[] }
   | { kind: 'confirm'; message: string; pending: Partial<EventRow>; label: string }
   | { kind: 'answer'; message: string };
+
+export interface TrendsData {
+  from: string; to: string;
+  weight: { date: string; value: number; avg7: number }[];
+  glucose: { at: string; date: string; value: number; group: 'fasting' | 'post' | 'other'; context: string | null }[];
+  mood: { date: string; value: number; n: number }[];
+  symptoms: { name: string; days: number; avg: number; max: number }[];
+  injections: { at: string; date: string; name: string; dose: number | null; site: string | null }[];
+  med: {
+    days: { date: string; plan: number; taken: number; skipped: number; tracked: boolean }[];
+    bySlot: { slot: string; taken: number; skipped: number; days: number }[];
+  };
+  food: { days: { date: string; snacks: number; sweets: number }[]; top: { name: string; n: number }[]; total: number };
+  periods: { start: string; end: string; estimated: boolean }[];
+  cycle: { count: number; avgCycle: number | null; avgLength: number | null; lastStart: string | null; nextExpected: string | null; recentGaps: number[] };
+  together: { afterDays: number; afterWith: number; afterAvg: number | null; otherDays: number; otherWith: number; otherAvg: number | null } | null;
+  target: { lo: number; hi: number };
+  periodEnabled: boolean;
+}
+
+export const SHARE_SCOPES = ['weight', 'glucose', 'med', 'injection', 'food', 'symptom', 'mood', 'period'] as const;
+export type ShareScope = (typeof SHARE_SCOPES)[number];
+export const SCOPE_LABEL: Record<ShareScope, string> = { weight: '체중', glucose: '혈당', med: '복약', injection: '주사', food: '간식', symptom: '증상', mood: '기분', period: '생리주기' };
+export const DEFAULT_SCOPES: Record<ShareScope, boolean> = { weight: true, glucose: true, med: true, injection: true, food: true, symptom: true, mood: false, period: false };
+export interface ShareRow { id: string; days: number; scopes: Record<ShareScope, boolean>; expires_at: string; created_at: string }
+export interface SummaryData { trends: TrendsData; scopes: Record<ShareScope, boolean>; days: number; generatedAt: string; prescriptions: { name: string; kind: string; plan: string }[] }
 
 export interface LexRow { id: string; phrase: string; kind: 'pattern' | 'mood' | 'symptom'; item: string; base_value: number | null; source: string }
 
@@ -73,7 +103,7 @@ export interface TodayData {
 }
 
 export const TYPE_LABEL: Record<string, string> = {
-  weight: '체중', glucose: '혈당', blood_pressure: '혈압', med: '약', injection: '주사', mood: '기분', symptom: '증상', note: '메모',
+  weight: '체중', glucose: '혈당', blood_pressure: '혈압', med: '약', injection: '주사', mood: '기분', symptom: '증상', appointment: '예약', period: '생리', food: '먹은 것', note: '메모',
 };
 
 export function eventLabel(e: Partial<EventRow>): string {
@@ -92,6 +122,12 @@ export function eventLabel(e: Partial<EventRow>): string {
       if (e.status === 'skipped') return `${nm} 주사 건너뜀`;
       return `${nm}${nm.endsWith('주사') ? '' : ' 주사'}${e.value_num != null ? ` ${n(e.value_num)}mg` : ''}${e.context ? ` · ${e.context}` : ''}`;
     }
+    case 'food':
+      return `${e.context ?? '간식'} · ${e.name ?? ''}${e.value_num != null ? ` ${n(e.value_num)}${e.unit ?? ''}` : ''}`.trim();
+    case 'appointment':
+      return `예약 · ${e.name ?? '병원'}${e.context ? ` (${e.context})` : ''}`;
+    case 'period':
+      return e.status === 'end' ? '생리 끝' : e.status === 'flow' ? `생리 양 ${e.context ?? ''}`.trim() : `생리 시작${e.context ? ` · 양 ${e.context}` : ''}`;
     case 'mood': {
       const v = Math.round(e.value_num ?? 0);
       return `기분 ${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}`;

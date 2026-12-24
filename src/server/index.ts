@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { parseClause, patternOf, phraseOf, SYMPTOM_ITEMS } from '../parser';
 import { localDateStr } from '../parser/time';
-import { DEFAULT_SETTINGS, SLOT_ORDER, type Rx } from '../shared/types';
+import { DEFAULT_SCOPES, DEFAULT_SETTINGS, SHARE_SCOPES, SLOT_ORDER, type Rx, type ShareScope, type SummaryData, type TrendsData } from '../shared/types';
+import { buildTrends } from './trends';
 import { hashPassword, randomToken, safeEqual, sha256 } from './auth';
 import { EVENT_SELECT, getEvent, insertEvent, learn, listLexicon, listRx, nowIso, parseSettings, toLexEntries, uuid, type NewEvent, type User } from './db';
 import { runNotifications } from './notify';
@@ -20,7 +21,7 @@ type Ctx = { Bindings: Env; Variables: { user: User } };
 
 const COOKIE = 'sl_session';
 const SESSION_DAYS = 60;
-const TYPES = ['weight', 'glucose', 'blood_pressure', 'med', 'injection', 'mood', 'symptom', 'note'];
+const TYPES = ['weight', 'glucose', 'blood_pressure', 'med', 'injection', 'mood', 'symptom', 'food', 'appointment', 'period', 'note'];
 
 const app = new Hono<Ctx>().basePath('/api');
 
@@ -96,9 +97,55 @@ app.post('/auth/logout', async (c) => {
   return c.json({ ok: true });
 });
 
+// ── 공유 링크로 보기 (로그인 없이, 읽기 전용) ──
+function scoped(t: TrendsData, sc: Record<ShareScope, boolean>): TrendsData {
+  return {
+    ...t,
+    weight: sc.weight ? t.weight : [],
+    glucose: sc.glucose ? t.glucose : [],
+    med: sc.med ? t.med : { days: [], bySlot: [] },
+    injections: sc.injection ? t.injections : [],
+    food: sc.food ? t.food : { days: [], top: [], total: 0 },
+    symptoms: sc.symptom ? t.symptoms : [],
+    mood: sc.mood ? t.mood : [],
+    periods: sc.period ? t.periods : [],
+    cycle: sc.period ? t.cycle : { count: 0, avgCycle: null, avgLength: null, lastStart: null, nextExpected: null, recentGaps: [] },
+    together: sc.injection && sc.symptom ? t.together : null,
+    periodEnabled: sc.period && t.periodEnabled,
+  };
+}
+
+async function summaryFor(db: D1Database, user: User, days: number, scopes: Record<ShareScope, boolean>): Promise<SummaryData> {
+  const rxs = (await listRx(db, user.id, true)).filter((r) => (r.kind === 'pill' ? scopes.med : scopes.injection));
+  return {
+    trends: scoped(await buildTrends(db, user, days), scopes), scopes, days, generatedAt: nowIso(),
+    prescriptions: rxs.map((r) => ({
+      name: r.name, kind: r.kind,
+      plan: r.kind === 'pill'
+        ? SLOT_ORDER.filter((s) => r.daily_plan[s] > 0).map((s) => `${s} ${r.daily_plan[s]}${r.unit_name}`).join(' · ')
+        : `${r.weekly_day != null ? `매주 ${'일월화수목금토'[r.weekly_day]}요일` : ''}${r.dose_mg ? ` ${r.dose_mg}mg` : ''}`.trim(),
+    })),
+  };
+}
+
+app.get('/shared/:token', async (c) => {
+  const token = c.req.param('token');
+  if (!/^[0-9a-f]{64}$/.test(token)) return c.json({ error: '없는 링크예요.' }, 404);
+  const row = await c.env.DB.prepare(
+    `SELECT s.days, s.scopes, u.id, u.email, u.timezone, u.settings FROM share_links s JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?`,
+  ).bind(await sha256(token), nowIso()).first<any>();
+  if (!row) return c.json({ error: '만료됐거나 없는 링크예요.' }, 404);
+  const user: User = { id: row.id, email: row.email, timezone: row.timezone, settings: parseSettings(row.settings) };
+  const scopes = { ...Object.fromEntries(SHARE_SCOPES.map((k) => [k, false])), ...JSON.parse(row.scopes || '{}') } as Record<ShareScope, boolean>;
+  c.header('Cache-Control', 'no-store');
+  c.header('X-Robots-Tag', 'noindex');
+  return c.json(await summaryFor(c.env.DB, user, row.days, scopes));
+});
+
 // 여기부터 로그인 필요
 app.use('*', async (c, next) => {
-  if (c.req.path.startsWith('/api/auth/')) return next();
+  if (c.req.path.startsWith('/api/auth/') || c.req.path.startsWith('/api/shared/')) return next();
   const token = getCookie(c, COOKIE);
   if (!token) return c.json({ error: '로그인이 필요해요.' }, 401);
   const row = await c.env.DB.prepare(
@@ -138,7 +185,7 @@ function cleanPending(p: any, user: User): NewEvent | null {
     is_late: Date.now() - at.getTime() > 3 * 3600000 ? 1 : 0,
     value_num: num(p.value_num), value_num2: num(p.value_num2), unit: str(p.unit, 20), context: str(p.context),
     name: str(p.name, 60), ref_id: str(p.ref_id, 64), slot: str(p.slot, 20),
-    status: ['taken', 'skipped'].includes(p.status) ? p.status : null, clause: str(p.clause, 1000),
+    status: ['taken', 'skipped', 'start', 'end', 'flow', 'sweet'].includes(p.status) ? p.status : null, clause: str(p.clause, 1000),
   };
 }
 
@@ -207,12 +254,15 @@ app.patch('/events/:id', async (c) => {
   for (const k of ['value_num', 'value_num2'] as const)
     if (b[k] !== undefined) set(k, typeof b[k] === 'number' && isFinite(b[k]) ? b[k] : null);
   if (b.name !== undefined && cur.type === 'symptom') set('name', String(b.name).slice(0, 30) || '기타');
+  if (b.name !== undefined && (cur.type === 'food' || cur.type === 'appointment')) set('name', String(b.name).slice(0, 60));
   for (const k of ['context', 'slot'] as const)
     if (b[k] !== undefined) set(k, b[k] == null ? null : String(b[k]).slice(0, 300));
   if (b.status !== undefined && ['taken', 'skipped'].includes(b.status)) {
     set('status', b.status);
     if (b.status === 'skipped') set('value_num', null);
   }
+  if (cur.type === 'period' && ['start', 'end', 'flow'].includes(b.status)) set('status', b.status);
+  if (cur.type === 'food' && (b.status === 'sweet' || b.status === null)) set('status', b.status);
   if (!sets.length) return c.json({ event: cur });
   set('classified_by', 'user');
   set('updated_at', nowIso());
@@ -260,6 +310,40 @@ app.delete('/events/:id', async (c) => {
 app.delete('/entries/:id', async (c) => {
   await c.env.DB.prepare(`UPDATE events SET deleted_at = ? WHERE entry_id = ? AND user_id = ? AND deleted_at IS NULL`)
     .bind(nowIso(), c.req.param('id'), c.get('user').id).run();
+  return c.json({ ok: true });
+});
+
+// ── 변화 · 진료용 요약 · 공유 ──
+const daysParam = (v: string | undefined) => (v === 'all' ? null : [7, 14, 28, 30, 90].includes(+v!) ? +v! : 30);
+app.get('/trends', async (c) => c.json(await buildTrends(c.env.DB, c.get('user'), daysParam(c.req.query('days')))));
+
+const cleanScopes = (b: any) => Object.fromEntries(SHARE_SCOPES.map((k) => [k, typeof b?.[k] === 'boolean' ? b[k] : DEFAULT_SCOPES[k]])) as Record<ShareScope, boolean>;
+
+app.post('/summary', async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  return c.json(await summaryFor(c.env.DB, c.get('user'), daysParam(String(b.days)) ?? 28, cleanScopes(b.scopes)));
+});
+
+app.get('/shares', async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, days, scopes, expires_at, created_at FROM share_links WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC`,
+  ).bind(c.get('user').id, nowIso()).all<any>();
+  return c.json({ shares: results.map((r) => ({ ...r, scopes: JSON.parse(r.scopes || '{}') })) });
+});
+
+app.post('/shares', async (c) => {
+  const b = await c.req.json().catch(() => ({}));
+  const ttl = [1, 7, 30].includes(+b.expiresInDays) ? +b.expiresInDays : 7;
+  const token = randomToken();
+  await c.env.DB.prepare(`INSERT INTO share_links (id, user_id, token_hash, days, scopes, expires_at, created_at) VALUES (?,?,?,?,?,?,?)`)
+    .bind(uuid(), c.get('user').id, await sha256(token), daysParam(String(b.days)) ?? 28, JSON.stringify(cleanScopes(b.scopes)),
+      new Date(Date.now() + ttl * 86400000).toISOString(), nowIso()).run();
+  // 토큰은 지금 한 번만 알려 준다 (서버에는 해시만 남는다)
+  return c.json({ url: `${new URL(c.req.url).origin}/s/${token}` });
+});
+
+app.delete('/shares/:id', async (c) => {
+  await c.env.DB.prepare(`UPDATE share_links SET revoked_at = ? WHERE id = ? AND user_id = ?`).bind(nowIso(), c.req.param('id'), c.get('user').id).run();
   return c.json({ ok: true });
 });
 
@@ -402,6 +486,11 @@ app.patch('/settings', async (c) => {
     if ([30, 60, 120, 180].includes(g)) s.notify.graceMin = g;
     for (const k of ['quietStart', 'quietEnd'] as const) if (/^([01]\d|2[0-3]):[0-5]\d$/.test(b.notify[k] ?? '')) s.notify[k] = b.notify[k];
   }
+  if (b.glucoseTarget && typeof b.glucoseTarget === 'object') {
+    const lo = +b.glucoseTarget.lo, hi = +b.glucoseTarget.hi;
+    if (lo >= 40 && hi <= 400 && lo < hi) s.glucoseTarget = { lo: Math.round(lo), hi: Math.round(hi) };
+  }
+  if (b.features && typeof b.features.period === 'boolean') s.features.period = b.features.period;
   let tz = user.timezone;
   if (typeof b.timezone === 'string') { try { new Intl.DateTimeFormat('en', { timeZone: b.timezone }); tz = b.timezone; } catch { /* 유지 */ } }
   await c.env.DB.prepare(`UPDATE users SET settings = ?, timezone = ? WHERE id = ?`).bind(JSON.stringify(s), tz, user.id).run();

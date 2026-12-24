@@ -175,6 +175,24 @@ export async function handleItem(db: D1Database, user: User, rxs: Rx[], it: Pars
   if (it.type === 'med') return handleMed(db, user, rxs, it, ev, now);
   if (it.type === 'injection') return handleInjection(db, user, it, ev, now);
   if (it.type === 'weight') return handleWeight(db, user, it, ev);
+  if (it.type === 'period' && ev.status === 'start') {
+    const recent = await db.prepare(
+      `SELECT local_date FROM events WHERE user_id = ? AND type = 'period' AND status = 'start' AND deleted_at IS NULL
+       AND local_date >= ? AND local_date <= ? ORDER BY local_date DESC LIMIT 1`,
+    ).bind(user.id, addDays(ev.local_date, -10), addDays(ev.local_date, 10)).first<{ local_date: string }>();
+    if (recent) {
+      // 이미 시작이 적힌 주기: 양 정보가 있으면 그것만 남긴다
+      if (ev.context) { ev.status = 'flow'; ev.value_num = null; ev.occurred_at = now.toISOString(); ev.local_date = localDateStr(now, user.timezone); }
+      else return { kind: 'answer', message: `생리 시작은 ${fmtWhen(recent.local_date + 'T12:00:00Z', 'UTC', now, 'day')}로 이미 기록돼 있어요.` };
+    }
+  }
+  if (it.type === 'appointment') {
+    ev.is_late = 0;
+    const same = await db.prepare(
+      `SELECT 1 FROM events WHERE user_id = ? AND type = 'appointment' AND occurred_at = ? AND deleted_at IS NULL`,
+    ).bind(user.id, ev.occurred_at).first();
+    if (same) return { kind: 'answer', message: '같은 시각의 예약이 이미 기록돼 있어요.' };
+  }
   if (it.type === 'glucose' && (ev.value_num! < 20 || ev.value_num! > 600))
     return { kind: 'confirm', label: eventLabel(ev), pending: ev, message: `혈당 ${ev.value_num}mg/dL이 맞나요? 보통 범위 밖이에요.` };
   return { kind: 'saved', event: await insertEvent(db, user.id, ev), warnings: it.warnings };
@@ -184,7 +202,7 @@ const CRISIS_MESSAGE = '많이 힘드신 것 같아요. 혼자 견디기 어려�
 
 const AI_TO_TYPE: Record<AiLabel, ItemType> = {
   weight: 'weight', glucose: 'glucose', blood_pressure: 'blood_pressure', medication: 'med', injection: 'injection',
-  mood_negative: 'mood', mood_positive: 'mood', symptom: 'symptom', note: 'note',
+  mood_negative: 'mood', mood_positive: 'mood', symptom: 'symptom', food: 'food', note: 'note',
 };
 
 /** 규칙으로 못 잡은 절만 AI에게 종류를 묻고, 값 해석은 다시 서버 규칙으로 한다 */

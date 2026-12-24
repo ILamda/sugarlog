@@ -3,11 +3,13 @@
 import m1 from '../../migrations/0001_init.sql';
 import m2 from '../../migrations/0002_stage2.sql';
 import m3 from '../../migrations/0003_app_config.sql';
+import m4 from '../../migrations/0004_share_links.sql';
 
 const MIGRATIONS: [string, string][] = [
   ['0001_init.sql', m1],
   ['0002_stage2.sql', m2],
   ['0003_app_config.sql', m3],
+  ['0004_share_links.sql', m4],
 ];
 
 let done: Promise<void> | null = null;

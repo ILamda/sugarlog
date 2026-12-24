@@ -4,7 +4,8 @@ import { api } from './api';
 import { toInputValue } from './format';
 
 const GLU_CTX = ['', '공복', '식전', '식후', '식후 1시간', '식후 2시간', '자기 전'];
-const RECLASS = ['weight', 'glucose', 'med', 'injection', 'mood', 'symptom', 'note'];
+const RECLASS = ['weight', 'glucose', 'med', 'injection', 'food', 'mood', 'symptom', 'note'];
+const FOOD_CTX = ['간식', '음료', '야식', '식사'];
 
 export function EditSheet({ event, onClose, onChanged }: { event: EventRow; onClose: () => void; onChanged: () => void }) {
   const [e, setE] = useState(event);
@@ -33,6 +34,9 @@ export function EditSheet({ event, onClose, onChanged }: { event: EventRow; onCl
     if (e.type === 'blood_pressure') body.value_num2 = num(v2);
     if (e.type === 'glucose' || e.type === 'injection') body.context = ctx || null;
     if (e.type === 'med') body.slot = slot;
+    if (e.type === 'food') { body.name = item; body.context = ctx || '간식'; body.value_num = num(v1); body.status = status === 'sweet' ? 'sweet' : null; }
+    if (e.type === 'appointment') { body.name = item || '병원'; body.context = ctx || null; }
+    if (e.type === 'period') { body.status = status; body.context = ctx || null; }
     if (e.type === 'med' || e.type === 'injection') body.status = status;
     if (Object.values(body).some((v) => typeof v === 'number' && isNaN(v))) throw new Error('숫자를 확인해 주세요.');
     if (e.type === 'symptom' && item !== (e.name ?? '기타')) {
@@ -60,14 +64,14 @@ export function EditSheet({ event, onClose, onChanged }: { event: EventRow; onCl
         <h2>{eventLabel(e)}</h2>
         {e.raw_text && <p className="muted small">입력한 문장: {e.raw_text}</p>}
 
-        <div className="field">
+        {!['appointment', 'period'].includes(e.type) && <div className="field">
           <span>종류</span>
           <div className="chips">
             {RECLASS.map((t) => (
               <button key={t} type="button" className={`chip ${e.type === t ? 'on' : ''}`} disabled={busy || e.type === t} onClick={() => reclassify(t)}>{TYPE_LABEL[t]}</button>
             ))}
           </div>
-        </div>
+        </div>}
 
         <label className="field"><span>언제</span>
           <input type="datetime-local" value={when} onChange={(ev) => setWhen(ev.target.value)} />
@@ -126,6 +130,33 @@ export function EditSheet({ event, onClose, onChanged }: { event: EventRow; onCl
           <>
             <label className="field"><span>용량 (mg)</span><input inputMode="decimal" value={v1} onChange={(ev) => setV1(ev.target.value)} /></label>
             <label className="field"><span>부위</span><input value={ctx} placeholder="예: 왼쪽 복부" onChange={(ev) => setCtx(ev.target.value)} /></label>
+          </>
+        )}
+
+        {e.type === 'food' && (
+          <>
+            <label className="field"><span>먹은 것</span><input value={item} onChange={(ev) => setItem(ev.target.value)} /></label>
+            <div className="field"><span>종류</span>
+              <div className="chips">{FOOD_CTX.map((s) => <button key={s} type="button" className={`chip ${ctx === s ? 'on' : ''}`} onClick={() => setCtx(s)}>{s}</button>)}</div>
+            </div>
+            <label className="field"><span>양{e.unit ? ` (${e.unit})` : ''}</span><input inputMode="decimal" value={v1} onChange={(ev) => setV1(ev.target.value)} /></label>
+            <label className="toggle small"><input type="checkbox" checked={status === 'sweet'} onChange={(ev) => setStatus(ev.target.checked ? 'sweet' : 'plain')} />단 것</label>
+          </>
+        )}
+        {e.type === 'appointment' && (
+          <>
+            <label className="field"><span>어디</span><input value={item} onChange={(ev) => setItem(ev.target.value)} /></label>
+            <label className="field"><span>메모</span><input value={ctx} placeholder="예: 피검사, 공복으로 가기" onChange={(ev) => setCtx(ev.target.value)} /></label>
+          </>
+        )}
+        {e.type === 'period' && (
+          <>
+            <div className="field"><span>무엇</span>
+              <div className="chips">{([['start', '시작'], ['end', '끝'], ['flow', '양만 기록']] as const).map(([k, l]) => <button key={k} type="button" className={`chip ${status === k ? 'on' : ''}`} onClick={() => setStatus(k)}>{l}</button>)}</div>
+            </div>
+            <div className="field"><span>양</span>
+              <div className="chips">{['', '비침', '적음', '보통', '많음'].map((s) => <button key={s} type="button" className={`chip ${ctx === s ? 'on' : ''}`} onClick={() => setCtx(s)}>{s || '안 적음'}</button>)}</div>
+            </div>
           </>
         )}
 

@@ -59,7 +59,8 @@ export interface TimeResult {
 
 const PAST_CUE = /맞다|안\s*(썼|적었|적음|씀|쓴|적은)|먹었는데|먹었었|맞았는데|했는데|쟀는데/;
 
-export function parseTime(text: string, ctx: ParseCtx): TimeResult {
+export function parseTime(text: string, ctx: ParseCtx, opts: { future?: boolean } = {}): TimeResult {
+  const future = !!opts.future;
   const { now, tz } = ctx;
   let s = text;
   const L = toLocal(now, tz);
@@ -94,6 +95,8 @@ export function parseTime(text: string, ctx: ParseCtx): TimeResult {
   if (!dayStr) take(/내일/, () => setDay(1));
   if (!dayStr) take(/모레/, () => setDay(2));
   if (!dayStr) take(/(\d+)\s*일\s*전/, (m) => setDay(-+m[1]));
+  if (!dayStr) take(/(\d+)\s*일\s*(?:뒤|후)/, (m) => setDay(+m[1]));
+  if (!dayStr) take(/(\d+|한|두|세)\s*주\s*(?:뒤|후)/, (m) => setDay((KNUM[m[1]] ?? +m[1]) * 7));
   if (!dayStr) {
     take(/(지난|저번|이번|다음)?\s*주?\s*([일월화수목금토])요일/, (m) => {
       const target = WEEKDAYS.indexOf(m[2]);
@@ -106,8 +109,8 @@ export function parseTime(text: string, ctx: ParseCtx): TimeResult {
         const monThis = -((cur + 6) % 7);
         setDay(monThis - 7 + ((target + 6) % 7));
       } else {
-        // 가장 최근의 그 요일 (오늘 포함)
-        setDay(-((cur - target + 7) % 7));
+        // 기록: 가장 최근의 그 요일 / 예약: 다가오는 그 요일 (오늘 포함)
+        setDay(future ? (target - cur + 7) % 7 : -((cur - target + 7) % 7));
       }
     });
   }
@@ -117,11 +120,21 @@ export function parseTime(text: string, ctx: ParseCtx): TimeResult {
       let y = L.getUTCFullYear();
       const pad = (n: number) => String(n).padStart(2, '0');
       let cand = `${y}-${pad(mo)}-${pad(d)}`;
-      if (cand > addDays(today, 1)) { y -= 1; cand = `${y}-${pad(mo)}-${pad(d)}`; }
+      if (future) { if (cand < today) cand = `${y + 1}-${pad(mo)}-${pad(d)}`; }
+      else if (cand > addDays(today, 1)) { y -= 1; cand = `${y}-${pad(mo)}-${pad(d)}`; }
       dayStr = cand;
     };
     take(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/, (m) => md(+m[1], +m[2]));
     if (!dayStr) take(/(?<![\d/.])(\d{1,2})\/(\d{1,2})(?![\d/])/, (m) => md(+m[1], +m[2]));
+    // 예약에서 "30일"처럼 날짜만: 다가오는 그 날
+    if (!dayStr && future) take(/(?<![\d월])(\d{1,2})\s*일(?!\s*(?:전|뒤|후|차|분|째|간|동안))/, (m) => {
+      const d = +m[1];
+      if (d < 1 || d > 31) return;
+      const pad = (n: number) => String(n).padStart(2, '0');
+      let y = L.getUTCFullYear(), mo = L.getUTCMonth() + 1;
+      if (d < L.getUTCDate()) { mo += 1; if (mo > 12) { mo = 1; y += 1; } }
+      dayStr = `${y}-${pad(mo)}-${pad(d)}`;
+    });
   }
 
   // 3. 시각
@@ -162,6 +175,9 @@ export function parseTime(text: string, ctx: ParseCtx): TimeResult {
       if (h < 12 && !(mer === '낮' && h >= 10)) h += 12;
     } else if (mer === '오전' || mer === '아침' || mer === '새벽') {
       if (h === 12) h = 0;
+    } else if (future) {
+      // 진료 시간: 1~7시는 오후로 본다
+      if (h >= 1 && h <= 7) h += 12;
     } else if (h <= 12) {
       if (isToday) {
         const cands = h === 12 ? [12, 0] : [h + 12, h];
@@ -176,6 +192,8 @@ export function parseTime(text: string, ctx: ParseCtx): TimeResult {
     at = now; precision = 'now';
   } else if (agga && isToday) {
     at = new Date(now.getTime() - 60 * 60000); precision = 'approx';
+  } else if (future) {
+    at = atLocal(day, '09:00', tz); precision = 'day';
   } else if (slots.length && ctx.slots[slots[0]]) {
     const slotAt = atLocal(day, ctx.slots[slots[0]], tz);
     if (!isToday) { at = slotAt; precision = 'approx'; }
